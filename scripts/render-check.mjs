@@ -799,6 +799,54 @@ check(
     '%%{init: {"flowchart": {"nodeSpacing": 50}}}%%\nflowchart TD\n  A-->B'
 )
 
+// --- 用户报障：混杂 LaTeX 的正文在公式行处被截断，下面挂「界面程序为空」 ---
+// 公式行 `$AH = AB\cos 60^\circ…` 与 guncat-ui 的 `$var = …` 绑定同形，
+// 曾被切成「正文 + 界面程序」：正文停在公式前，程序解析不出 root 画成空块。
+// 这里按真实渲染路径（AssistantBody：文本片段 → Markdown，界面片段 → GuncatUiBlock）
+// 把整篇解答跑一遍，钉住「后半篇看得见」与「没有空块」。
+console.log('\n20b. 混杂 LaTeX 的正文不被截断（用户报障）')
+const LATEX_ANSWER = [
+  '## 题目',
+  '',
+  '古侧 A 与古亭 B：B 在 A 的北偏东 60° 方向。',
+  '',
+  '**答案：AB = 50(\\sqrt{3}+1)\\approx 137\\; 米**',
+  '',
+  '## 法一：作高线，用直角三角形求解',
+  '',
+  '作 $BH \\perp CD$，垂足为 H。',
+  '',
+  '∵ $\\angle CAB = 60^\\circ$，AB 为直角三角形的斜边 ∴',
+  '$AH = AB\\cos 60^\\circ = \\frac12 AB, \\quad BH = AB\\sin 60^\\circ = \\frac{\\sqrt{3}}{2}AB$',
+  '',
+  '∴ D、A、H 三点共线，且 D 在 A 下方 ∴',
+  '$DH = AD + AH = 50 + \\frac12 AB$',
+  '',
+  '**答：AB 约为 137 m。**',
+  '',
+  '| 项目 | 表达式/结果 |',
+  '|---|---|',
+  '| 精确到 1 m | **137 m** |'
+].join('\n')
+const latexBodyHtml = mod.renderAssistantBody(LATEX_ANSWER)
+check(
+  '公式之后的正文照样渲染（不再停在「∴」）',
+  decode(latexBodyHtml).includes('答：AB 约为 137 m'),
+  decode(latexBodyHtml).slice(-120)
+)
+check(
+  '公式之后的表格也照样渲染',
+  decode(latexBodyHtml).includes('精确到 1 m') && latexBodyHtml.includes('<table')
+)
+check(
+  '整篇解答后面没有「界面程序为空」空块',
+  !latexBodyHtml.includes('界面程序为空') && !latexBodyHtml.includes('gui-empty')
+)
+check(
+  '公式仍然走 KaTeX（修复不能把公式降级成普通文本）',
+  latexBodyHtml.includes('class="katex"')
+)
+
 // --- 工作区面板：上传入口必须看得见（用户报障「找不到入口」） ---
 console.log('\n21. 工作区面板（上传入口 / 文件分类图标）')
 const wsHtml = mod.renderWorkspacePanel()

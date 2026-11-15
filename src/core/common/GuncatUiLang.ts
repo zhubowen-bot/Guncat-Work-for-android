@@ -1875,26 +1875,34 @@ export class GuncatUiLang {
   }
 
   // 判断某段文本是否「像」一份界面程序(用于把非围栏正文识别为界面)
+  //
+  // 必须至少有 1 行组件语句: 行内 LaTeX 公式 `$AD = 50$` / `$AH = AB\cos…$`
+  // 与 `$var = …` 绑定声明同形, 只看绑定语句会把数学解答误判成界面程序
+  // (用户报障: 混杂 LaTeX 的回答中途被截断, 后面拖一个「界面程序为空」空块)。
   static looksLikeProgram(text: string): boolean {
     if (text === null || text === undefined || text === '') {
       return false;
     }
     let lines: string[] = text.split('\n');
     let hits: number = 0;
+    let components: number = 0;
     for (let i: number = 0; i < lines.length && i < 60; i++) {
       let line: string = lines[i].trim();
       if (line === '') {
         continue;
       }
-      if (GuncatUiLang.statementLine(line)) {
+      if (GuncatUiLang.componentLine(line)) {
         hits++;
-        if (hits >= 2) {
-          return true;
-        }
+        components++;
+      } else if (GuncatUiLang.bindingLine(line)) {
+        hits++;
+      }
+      if (components > 0 && hits >= 2) {
+        return true;
       }
     }
     // 只有一行时, 必须是 root = 才认(避免把 `a = B(...)` 这种巧合当界面)
-    if (hits === 1) {
+    if (components > 0 && hits === 1) {
       return GuncatUiLang.hasRootLine(text);
     }
     return false;
@@ -1917,8 +1925,8 @@ export class GuncatUiLang {
     return false;
   }
 
-  // 单行形如 `name = ComponentName(` 或 `$name = ...`
-  private static statementLine(line: string): boolean {
+  // 单行形如 `name = ComponentName(`
+  private static componentLine(line: string): boolean {
     let eq: number = line.indexOf('=');
     if (eq <= 0) {
       return false;
@@ -1928,7 +1936,8 @@ export class GuncatUiLang {
       return false;
     }
     let c0: string = lhs.charAt(0);
-    let lhsOk: boolean = (c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z') || c0 === '_' || c0 === '$';
+    let lhsOk: boolean = (c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z') || c0 === '_' ||
+      c0 === '$';
     if (!lhsOk) {
       return false;
     }
@@ -1946,10 +1955,7 @@ export class GuncatUiLang {
     }
     let m: number = rhs.indexOf('(');
     if (m <= 0) {
-      // $var = "7d" 这类绑定声明也算
-      return c0 === '$' && (rhs.charAt(0) === '"' || rhs.charAt(0) === '\'' ||
-        rhs.charAt(0) === '-' || (rhs.charAt(0) >= '0' && rhs.charAt(0) <= '9') ||
-        rhs === 'true' || rhs === 'false' || rhs === 'null');
+      return false;
     }
     let name: string = rhs.substring(0, m);
     if (name === '') {
@@ -1960,6 +1966,46 @@ export class GuncatUiLang {
       return false;
     }
     return true;
+  }
+
+  // `$var = "7d"` / `$amount = 30` 绑定声明; 行内 LaTeX 公式 `$AD = 50$` 必须排除
+  private static bindingLine(line: string): boolean {
+    if (line.charAt(0) !== '$') {
+      return false;
+    }
+    let eq: number = line.indexOf('=');
+    if (eq <= 1) {
+      return false;
+    }
+    let lhs: string = line.substring(0, eq).trim();
+    if (lhs.length < 2) {
+      return false;
+    }
+    for (let i: number = 1; i < lhs.length; i++) {
+      let c: string = lhs.charAt(i);
+      let ok: boolean = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') || c === '_';
+      if (!ok) {
+        return false;
+      }
+    }
+    let rhs: string = line.substring(eq + 1).trim();
+    if (rhs === '') {
+      return false;
+    }
+    // 公式带 LaTeX 命令或闭合 `$`; 绑定值只有字面量/简单表达式
+    if (rhs.indexOf('\\') >= 0 || rhs.indexOf('$') >= 0) {
+      return false;
+    }
+    let c0: string = rhs.charAt(0);
+    if (c0 === '"' || c0 === '\'' || c0 === '[' || c0 === '{' || c0 === '-' || c0 === '+') {
+      return true;
+    }
+    if (c0 >= '0' && c0 <= '9') {
+      return true;
+    }
+    return rhs === 'true' || rhs === 'false' || rhs === 'null' ||
+      rhs.indexOf('true ') === 0 || rhs.indexOf('false ') === 0 || rhs.indexOf('null ') === 0;
   }
 
   // 该文本里是否含有可渲染的界面(根节点存在)

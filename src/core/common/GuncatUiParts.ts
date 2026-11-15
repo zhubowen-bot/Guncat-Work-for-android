@@ -161,27 +161,37 @@ export class GuncatUiParts {
     return f.info.trim() === '' && GuncatUiParts.looksLikeProgram(f.text);
   }
 
-  // 一段文本是否像界面程序: 需要至少 2 行语句, 或 1 行且含 root
+  // 一段文本是否像界面程序: 至少 1 行**组件语句** + (总语句 ≥2 或含 root 行)
+  //
+  // 为什么绑定语句不能单独把一段文本定性成程序: 行内 LaTeX 公式 `$AD = 50$`、
+  // `$AH = AB\cos 60^\circ = …$` 与 `$var = "7d"` 绑定声明长得一模一样。此前
+  // 「2 行语句」的口径把整篇数学解答的后半段认成了界面程序 —— 正文在第一个公式行
+  // 处截断，后面拖一个「界面程序为空」的空块（用户报障：混杂 LaTeX 的回答中间
+  // 渲染不出来）。没有组件调用就画不出界面，绑定语句再多也不成立。
   private static looksLikeProgram(text: string): boolean {
     let lines: string[] = text.split('\n');
     let hits: number = 0;
+    let components: number = 0;
     let rootHit: boolean = false;
     for (let i: number = 0; i < lines.length && i < 120; i++) {
       let line: string = lines[i].trim();
       if (line === '' || line.charAt(0) === '#') {
         continue;
       }
-      if (GuncatUiParts.statementLine(line)) {
+      if (GuncatUiParts.componentLine(line)) {
         hits++;
+        components++;
         if (line.indexOf('root') === 0) {
           rootHit = true;
         }
-        if (hits >= 2) {
-          return true;
-        }
+      } else if (GuncatUiParts.bindingLine(line)) {
+        hits++;
+      }
+      if (components > 0 && hits >= 2) {
+        return true;
       }
     }
-    return hits === 1 && rootHit;
+    return components > 0 && hits === 1 && rootHit;
   }
 
   // 第一个语句行的起始偏移
@@ -199,8 +209,13 @@ export class GuncatUiParts {
     return -1;
   }
 
-  // `name = Component(` 形态; 组件名必须是库内已知组件, 避免把散文里的 `x = Y(` 误当程序
+  // 语句行: 组件语句或绑定声明(用于定位程序正文的起点)
   private static statementLine(line: string): boolean {
+    return GuncatUiParts.componentLine(line) || GuncatUiParts.bindingLine(line);
+  }
+
+  // `name = Component(` 形态; 组件名必须是库内已知组件, 避免把散文里的 `x = Y(` 误当程序
+  private static componentLine(line: string): boolean {
     let eq: number = line.indexOf('=');
     if (eq <= 0) {
       return false;
@@ -229,8 +244,7 @@ export class GuncatUiParts {
     }
     let paren: number = rhs.indexOf('(');
     if (paren <= 0) {
-      // $var = "7d" / $var = 3 这类绑定声明
-      return first === '$';
+      return false;
     }
     let name: string = rhs.substring(0, paren);
     if (name === '') {
@@ -249,6 +263,55 @@ export class GuncatUiParts {
       }
     }
     return GuncatUiLibrary.isKnown(name);
+  }
+
+  /**
+   * `$var = "7d"` / `$amount = 30` 形态的绑定声明。
+   *
+   * 与行内 LaTeX 公式的区分是硬要求（用户报障的根因）:
+   *   · 公式带 LaTeX 命令（`$AH = AB\cos 60^\circ$`）—— 反斜杠不是绑定语法；
+   *   · 公式整行还有第二个 `$`（`$AD = 50$` 的闭合符）—— 绑定声明只会有一个 `$`；
+   *   · 绑定值一定是字面量或简单表达式开头（引号 / 数字 / 数组 / 对象 / true 等），
+   *     不会是 `AB\cos…` 这种以字母开头的散文或公式。
+   * 宁可在极端情况下少认一行绑定（那行会留在正文里可见），也不能把整篇正文吞进程序。
+   */
+  private static bindingLine(line: string): boolean {
+    if (line.charAt(0) !== '$') {
+      return false;
+    }
+    let eq: number = line.indexOf('=');
+    if (eq <= 1) {
+      return false;
+    }
+    let lhs: string = line.substring(0, eq).trim();
+    if (lhs.length < 2) {
+      return false;
+    }
+    // 变量名: `$` + 标识符
+    for (let i: number = 1; i < lhs.length; i++) {
+      let c: string = lhs.charAt(i);
+      let ok: boolean = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') || c === '_';
+      if (!ok) {
+        return false;
+      }
+    }
+    let rhs: string = line.substring(eq + 1).trim();
+    if (rhs === '') {
+      return false;
+    }
+    if (rhs.indexOf('\\') >= 0 || rhs.indexOf('$') >= 0) {
+      return false;
+    }
+    let c0: string = rhs.charAt(0);
+    if (c0 === '"' || c0 === '\'' || c0 === '[' || c0 === '{' || c0 === '-' || c0 === '+') {
+      return true;
+    }
+    if (c0 >= '0' && c0 <= '9') {
+      return true;
+    }
+    return rhs === 'true' || rhs === 'false' || rhs === 'null' ||
+      rhs.indexOf('true ') === 0 || rhs.indexOf('false ') === 0 || rhs.indexOf('null ') === 0;
   }
 
   private static appendProgram(parts: GuncatUiParts, body: string, complete: boolean,

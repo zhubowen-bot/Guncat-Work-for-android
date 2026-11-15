@@ -6307,6 +6307,82 @@ check(
   mod.GuncatUiParts.build('root = Card([Text("hi", "t")])\nlead = TextContent("x", "t")', true).hasUi
 )
 
+// ---- 行内 LaTeX 公式与 `$var = …` 绑定同形：不能把正文认成界面程序 ----
+//
+// 用户报障：一篇混杂 LaTeX 的数学解答，正文在「…斜边 ∴」处硬生生截断，
+// 下面挂一个「界面程序为空」。根因是 `$AH = AB\cos 60^\circ` / `$DH = AD + AH`
+// 这类公式行与绑定声明同形，两行就被 looksLikeProgram 当成界面程序，后半篇全被
+// 塞进那段「程序」里 —— 解析不出 root，于是空块 + 正文消失。
+const LATEX_ANSWER = [
+  '## 题目',
+  '',
+  '古侧 A 与古亭 B：B 在 A 的北偏东 60° 方向。',
+  '',
+  '**答案：AB = 50(\\sqrt{3}+1)\\approx 137\\; 米**',
+  '',
+  '## 法一：作高线，用直角三角形求解',
+  '',
+  '作 $BH \\perp CD$，垂足为 H。',
+  '',
+  '∵ $\\angle CAB = 60^\\circ$，AB 为直角三角形的斜边 ∴',
+  '$AH = AB\\cos 60^\\circ = \\frac12 AB, \\quad BH = AB\\sin 60^\\circ = \\frac{\\sqrt{3}}{2}AB$',
+  '',
+  '∴ D、A、H 三点共线，且 D 在 A 下方 ∴',
+  '$DH = AD + AH = 50 + \\frac12 AB$',
+  '',
+  '$AB = \\frac{100}{\\sqrt{3}-1} = 50(\\sqrt{3}+1)$',
+  '',
+  '**答：AB 约为 137 m。**'
+].join('\n')
+check(
+  '混杂 LaTeX 的正文不会被切成界面片段（公式行不再冒充 $变量绑定）',
+  uiSegsOf(LATEX_ANSWER).length === 0,
+  uiSegsOf(LATEX_ANSWER).map((s) => s.raw.slice(0, 24)).join(' | ')
+)
+check(
+  'LaTeX 正文一个字都不能丢（最后一段仍然在 textOnly 里）',
+  (() => {
+    const only = mod.GuncatUiParts.build(LATEX_ANSWER, true).textOnly
+    return only === LATEX_ANSWER && only.includes('答：AB 约为 137 m')
+  })()
+)
+check(
+  'LaTeX 正文不会被判成「界面残缺」触发重做（交互模式不会凭空重生成）',
+  mod.GuncatUiParts.needsRepair(LATEX_ANSWER) === false
+)
+check(
+  '行内公式的闭合 $ 与 LaTeX 命令都不算绑定值',
+  uiSegsOf('$AD = 50$\n\n$BH = DH$').length === 0 &&
+    uiSegsOf('$AH = AB\\cos 60^\\circ$\n\n$DH = 50 + \\frac12 AB$').length === 0
+)
+check(
+  '真程序开头的绑定声明仍然并进程序体，不会漏成正文（$range = "7d" 不能变成一行文字）',
+  (() => {
+    const p = mod.GuncatUiParts.build('$range = "7d"\nroot = Card([Text("hi", "t")])', true)
+    return p.hasUi && p.textOnly === '' && uiSegsOf('$range = "7d"\nroot = Card([Text("hi", "t")])').length === 1
+  })()
+)
+check(
+  '正文里的公式不会被吸进它后面的界面程序（程序从组件语句开始）',
+  (() => {
+    const p = mod.GuncatUiParts.build(
+      '先看结论：$AB = 50$ 米。\n\n$range = "7d"\nroot = Card([Text("hi", "t")])',
+      true
+    )
+    const ui = p.segments.filter((s) => s.type === 'ui')
+    return (
+      p.textOnly.includes('先看结论') &&
+      p.textOnly.indexOf('$range') < 0 &&
+      ui.length === 1 &&
+      ui[0].raw.indexOf('$range = "7d"') === 0
+    )
+  })()
+)
+check(
+  '只有绑定语句、没有任何组件的文本仍然按正文渲染（绑定本身画不出界面）',
+  uiSegsOf('$a = 1\n$b = 2\n$c = 3').length === 0
+)
+
 console.log(`\n界面消息切分验证：通过 ${passed - passedBeforeUiSplit} 项`)
 
 // ===== 27. view_image 超时重试：同一张 base64 不能反复重发 =====
