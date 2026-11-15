@@ -53,6 +53,8 @@ export { preferences as kitPreferences, secretStorageState, bindSafeStorage, __s
 export { SubagentService } from '@core/service/SubagentService'
 // 界面消息切分：裸围栏算不算界面是纯逻辑，直接对生产实现下断言
 export { GuncatUiParts } from '@core/common/GuncatUiParts'
+// 能力调度档位表：九档共用同一条切分/补救路径，测试按生产侧的清单逐档跑
+export { InteractiveTiers } from '@core/common/InteractiveTiers'
 // 预置配置方案与一次性合并：播种规则是纯函数，直接对生产实现下断言，
 // 避免测试里另抄一份「哪些地址算 DeepSeek」的判断。
 export { ApiPresets } from '@core/model/ApiPresets'
@@ -2990,6 +2992,143 @@ check(
 )
 workUiServer.closeAllConnections?.()
 workUiServer.close()
+
+// 场景 E：九档（轻简 / 效率 / 专家 / 论文转换 / 法律检索 / 深度研究 / 信息筛滤 / LLM评估 / 经典）
+// 共用同一条切分与补救路径 —— 用户报障的 LaTeX 正文在**每一档**下都只是普通 Markdown：
+// 既不该被切成界面程序（正文截断），也不该触发「界面没成形」的补救请求。
+//
+// 轻简是默认档（也是截图里那次会话的档位），所以先从它开始，其余八档按生产侧清单逐个跑。
+const UI_LATEX_ANSWER = [
+  '## 题目',
+  '',
+  '古侧 A 与古亭 B：B 在 A 的北偏东 60° 方向。',
+  '',
+  '∵ $\\angle CAB = 60^\\circ$，AB 为直角三角形的斜边 ∴',
+  '$AH = AB\\cos 60^\\circ = \\frac12 AB$',
+  '',
+  '∴ D、A、H 三点共线 ∴',
+  '$DH = AD + AH = 50 + \\frac12 AB$',
+  '',
+  '**答：AB 约为 137 m。**'
+].join('\n')
+const latexBodies = []
+const isTitleBody = (raw) => raw.includes('你是会话标题生成器')
+// 场景 E/F 共用一个替身：默认回 LaTeX 正文，F 换成带裸代码块的正文
+let latexReply = ''
+const latexServer = http.createServer((req, res) => {
+  let raw = ''
+  req.on('data', (chunk) => {
+    raw += chunk.toString('utf8')
+  })
+  req.on('end', () => {
+    latexBodies.push(raw)
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    res.write('data: ' + JSON.stringify({ choices: [{ delta: { content: latexReply } }] }) + '\n\n')
+    res.write('data: [DONE]\n\n')
+    res.end()
+  })
+})
+await new Promise((resolve) => latexServer.listen(0, '127.0.0.1', () => resolve()))
+const latexPort = latexServer.address().port
+await inv('settings:saveApiConfig', {
+  provider: 'openai-completions',
+  baseUrl: 'http://127.0.0.1:' + String(latexPort),
+  apiKey: 'sk-ui-latex',
+  model: 'ui-model',
+  temperature: 0,
+  topP: 0,
+  maxTokens: 0,
+  extraParams: '',
+  autoSuffix: true
+})
+const TIER_IDS = mod.InteractiveTiers.ALL.map((t) => t.id)
+check(
+  '九档清单完整（逐个跑之前先确认没有漏档）',
+  TIER_IDS.length === 9 && TIER_IDS[0] === mod.InteractiveTiers.DEFAULT_ID,
+  TIER_IDS.join(' / ')
+)
+for (const tier of mod.InteractiveTiers.ALL) {
+  await inv('settings:saveString', 'guncat_interactive_tier', tier.id)
+  latexReply = UI_LATEX_ANSWER
+  latexBodies.length = 0
+  const convLatex = await inv('conversations:create', agents[0].id, 'interactive')
+  await inv('work:run', {
+    conversationId: convLatex.id,
+    text: '解释一下这道题（不用做成界面）',
+    mode: 'interactive',
+    thinkingEnabled: false,
+    webSearchEnabled: false
+  })
+  const latexDto = await inv('conversation:get', convLatex.id)
+  const latexMessages = latexDto?.messages ?? []
+  const latexAssistant = latexMessages.filter((m) => m.role === 'assistant').pop()
+  // 标题生成是装饰性的旁路请求（不 await），不能算进「界面补救」
+  const mainBodies = latexBodies.filter((raw) => !isTitleBody(raw))
+  check(
+    `${tier.name}档：LaTeX 正文不触发界面补救（主请求只打一次）`,
+    mainBodies.length === 1 && latexBodies.filter(isRepairBody).length === 0,
+    `${mainBodies.length} 次主请求 / ${latexBodies.filter(isRepairBody).length} 次补救` +
+      (mainBodies.length === 1 ? '' : ' — ' + mainBodies.map((raw) => {
+        try {
+          const msgs = JSON.parse(raw).messages ?? []
+          const sys = msgs.find((m) => m.role === 'system')
+          return (sys === undefined ? '无 system' : String(sys.content).slice(0, 22))
+        } catch {
+          return raw.slice(0, 22)
+        }
+      }).join(' | '))
+  )
+  check(
+    `${tier.name}档：LaTeX 正文逐字保留，没有「界面已重新生成」`,
+    String(latexAssistant?.content) === UI_LATEX_ANSWER &&
+      !latexMessages.some((m) => m.displayContent === '（界面已重新生成）'),
+    String(latexAssistant?.content ?? '').slice(-24)
+  )
+}
+
+// 场景 F：轻简档回答里带**裸代码围栏**（没有语言标记）—— 裸围栏是普通代码块，不是界面意图。
+// 此前 needsRepair 把裸围栏也算界面围栏，交互模式会为「一段带代码块的普通回答」多打一次
+// 补救请求，并追加一条「界面已重新生成」。九档共用这条路径，这里用默认档钉住。
+const UI_FENCED_ANSWER = [
+  '说明：',
+  '',
+  '```',
+  'x = 1',
+  'print(x)',
+  '```',
+  '',
+  '结论如上。'
+].join('\n')
+latexReply = UI_FENCED_ANSWER
+await inv('settings:saveString', 'guncat_interactive_tier', mod.InteractiveTiers.DEFAULT_ID)
+latexBodies.length = 0
+const convFence = await inv('conversations:create', agents[0].id, 'interactive')
+await inv('work:run', {
+  conversationId: convFence.id,
+  text: '给一段示例代码（不用做成界面）',
+  mode: 'interactive',
+  thinkingEnabled: false,
+  webSearchEnabled: false
+})
+const fenceDto = await inv('conversation:get', convFence.id)
+const fenceMessages = fenceDto?.messages ?? []
+const fenceAssistant = fenceMessages.filter((m) => m.role === 'assistant').pop()
+const fenceMains = latexBodies.filter((raw) => !isTitleBody(raw))
+check(
+  '轻简档：裸代码块不算界面意图，不触发补救（主请求只打一次）',
+  fenceMains.length === 1 && latexBodies.filter(isRepairBody).length === 0,
+  `${fenceMains.length} 次主请求 / ${latexBodies.filter(isRepairBody).length} 次补救`
+)
+check(
+  '轻简档：带裸代码块的正文逐字保留，没有「界面已重新生成」',
+  String(fenceAssistant?.content) === UI_FENCED_ANSWER &&
+    !fenceMessages.some((m) => m.displayContent === '（界面已重新生成）')
+)
+
+// 档位偏好还原为默认（后面的断言与用户首次启动时的状态一致）
+await inv('settings:saveString', 'guncat_interactive_tier', mod.InteractiveTiers.DEFAULT_ID)
+latexServer.closeAllConnections?.()
+latexServer.close()
 
 searchServer.closeAllConnections?.()
 searchServer.close()
@@ -6280,6 +6419,11 @@ check(
   BARE_NON_PROGRAM.filter((c) => uiSegsOf(c).length > 0).map((c) => c.slice(0, 24)).join(' | ')
 )
 check(
+  '裸围栏不算「界面意图」：交互模式不会为带代码块的普通回答触发补救（只有显式围栏才重做）',
+  BARE_NON_PROGRAM.every((c) => mod.GuncatUiParts.needsRepair(c) === false) &&
+    mod.GuncatUiParts.needsRepair('```guncat-ui\n里面只有散文\n```') === true
+)
+check(
   '裸围栏改判成代码块时正文一个字都不能丢（围栏要原样回到 Markdown 文本里）',
   (() => {
     const only = mod.GuncatUiParts.build(BARE_NON_PROGRAM[1], true).textOnly
@@ -6344,6 +6488,17 @@ check(
   (() => {
     const only = mod.GuncatUiParts.build(LATEX_ANSWER, true).textOnly
     return only === LATEX_ANSWER && only.includes('答：AB 约为 137 m')
+  })()
+)
+check(
+  '复制 / 导出 Word 用的纯文本也是完整正文（不会只给前半篇）',
+  mod.GuncatUiParts.textOnly(LATEX_ANSWER) === LATEX_ANSWER
+)
+check(
+  '会话标题用的 plainSummary 拿得到后半篇（标题不会按截断内容生成）',
+  (() => {
+    const summary = mod.GuncatUiParts.plainSummary(LATEX_ANSWER)
+    return summary.includes('答：AB 约为 137 m') && summary.includes('DH = AD + AH')
   })()
 )
 check(

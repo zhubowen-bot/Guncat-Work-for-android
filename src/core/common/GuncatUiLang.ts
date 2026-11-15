@@ -3632,6 +3632,19 @@ export class GuncatUiFences {
     return out;
   }
 
+  // 是否含有**写明**了界面的围栏（`guncat-ui` / `openui-lang`）。
+  // 与 hasUiFence 的区别: 裸围栏（没有语言标记）不算 —— 工作 / 聊天模式的回答里
+  // 满是裸代码块，把它们当「界面意图」会让交互模式白白触发一次界面补救。
+  static hasExplicitUiFence(content: string): boolean {
+    let frags: UiFragment[] = GuncatUiFences.split(content);
+    for (let i: number = 0; i < frags.length; i++) {
+      if (frags[i].fence && GuncatUiFences.isExplicitUiFence(frags[i].info)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   // 是否含有任意(含未闭合)的界面围栏
   static hasUiFence(content: string): boolean {
     let frags: UiFragment[] = GuncatUiFences.split(content);

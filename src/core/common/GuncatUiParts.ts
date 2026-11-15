@@ -372,7 +372,7 @@ export class GuncatUiParts {
       return false;
     }
     let split: GuncatUiSplit = GuncatUiTrailer.split(content);
-    if (GuncatUiFences.hasUiFence(split.body)) {
+    if (GuncatUiFences.hasExplicitUiFence(split.body)) {
       return true;
     }
     return GuncatUiLang.looksLikeProgram(split.body);
@@ -520,13 +520,17 @@ export class GuncatUiParts {
     }
   }
 
-  // 界面程序是否残缺到需要重做(没有任何根节点)
+  // 界面程序是否残缺到需要重做(没有任何根节点)。
+  // 只认**写明**的界面围栏（`guncat-ui` / `openui-lang`）或看上去像程序的正文：
+  // 裸代码块（``` 不带语言）是工作 / 聊天 / 交互模式里都常见的回答形态，不是界面意图
+  // —— 此前把裸围栏也算界面，交互模式里任何一段带裸代码块的普通回答都会被多打一次
+  // 补救请求，并追加一条「界面已重新生成」。
   static needsRepair(content: string): boolean {
     if (content === null || content === undefined || content === '') {
       return false;
     }
     let split: GuncatUiSplit = GuncatUiTrailer.split(content);
-    if (GuncatUiFences.hasUiFence(split.body) || GuncatUiLang.looksLikeProgram(split.body)) {
+    if (GuncatUiFences.hasExplicitUiFence(split.body) || GuncatUiLang.looksLikeProgram(split.body)) {
       let parts: GuncatUiParts = GuncatUiParts.build(content, true);
       return !parts.hasUi;
     }

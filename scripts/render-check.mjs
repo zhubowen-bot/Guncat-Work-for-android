@@ -847,6 +847,14 @@ check(
   latexBodyHtml.includes('class="katex"')
 )
 
+const bareFenceHtml = mod.renderAssistantBody('说明：\n\n```\nx = 1\n```\n\n结论如上。')
+check(
+  '裸代码块按普通代码块渲染，不出现「界面程序为空」',
+  bareFenceHtml.includes('code-block') &&
+    !bareFenceHtml.includes('界面程序为空') &&
+    !bareFenceHtml.includes('gui-empty')
+)
+
 // --- 工作区面板：上传入口必须看得见（用户报障「找不到入口」） ---
 console.log('\n21. 工作区面板（上传入口 / 文件分类图标）')
 const wsHtml = mod.renderWorkspacePanel()
