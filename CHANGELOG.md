@@ -1021,4 +1021,4 @@ fcc1202 feat(workspace): 侧栏工作区面板改为懒加载文件树，按类�
 
 ---
 
-本项目基于 [GNU General Public License v3.0](LICENSE) 开源。
+本项目基于 [GPL-3.0-NC-1.0](LICENSE)（GNU GPL v3 + NO CLAUDE 排除条款）发布。

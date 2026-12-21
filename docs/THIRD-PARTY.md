@@ -1,6 +1,6 @@
 # 第三方组件与许可
 
-本项目以 **GPL-3.0** 发布（见根目录 `LICENSE`）。Android 版内置了一套 Termux 用户态，
+本项目以 **GPL-3.0-NC-1.0** 发布（见根目录 `LICENSE`）。Android 版内置了一套 Termux 用户态，
 它来自 Termux 社区的开源项目，同样以 GPL-3.0 发布。
 
 ## Termux bootstrap
