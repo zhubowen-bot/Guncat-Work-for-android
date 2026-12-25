@@ -26,6 +26,8 @@ _FONT_FAMILY = "Source Han Sans SC"
 # Android 系统字库，按“优先简体、再 TTC 合集”的顺序。
 # 真机实测这些路径都是全量 CJK 字形；找不到时返回 None，不抛异常。
 SYSTEM_FONTS = (
+    "/system/fonts/HarmonyOS_Sans_SC.ttf",
+    "/system/fonts/HarmonyOS_Sans_SC_Regular.ttf",
     "/system/fonts/NotoSansSC-Regular.otf",
     "/system/fonts/NotoSansSC-Regular.ttf",
     "/system/fonts/NotoSansCJKsc-Regular.otf",

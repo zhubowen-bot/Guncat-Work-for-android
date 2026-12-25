@@ -164,7 +164,7 @@ APK 的 `assets/termux/bootstrap-aarch64.zip` 是约 254MB 的压缩包（解压
 3. 创建 `abcde`（HOME）、`cache/apt`、`prefix/tmp`，写 apt 的 `Dir::Cache`；
 4. 写版本标记；版本变化时整目录重建。
 
-> **内容变更必须提升版本标记**：当前 `TermuxBootstrap.VERSION = 2026.12.25-r1+tools3+guncat_office4`。任何增删/更新 bootstrap zip 内容（包括 `scripts/add-python-preset.py` 追加 Python 包、`resources/python/guncat_office`、工具链或库）后都必须同步提升它；否则已安装旧版/预览版的设备会因 `.guncat-bootstrap` 标记与 VERSION 相同而跳过解压，APK 里的新文件不会出现在设备 `abcd` 中（8.0.0 实机曾因此报 `ModuleNotFoundError: No module named 'guncat_office'`）。提升后升级安装会重建一次 `abcd`，`abcde` 用户目录保留，手动 `pip install` 的包会丢。
+> **内容变更必须提升版本标记**：当前 `TermuxBootstrap.VERSION = 2026.12.25-r2+tools3+guncat_office4`。任何增删/更新 bootstrap zip 内容（包括 `scripts/add-python-preset.py` 追加 Python 包、`resources/python/guncat_office`、工具链或库）后都必须同步提升它；否则已安装旧版/预览版的设备会因 `.guncat-bootstrap` 标记与 VERSION 相同而跳过解压，APK 里的新文件不会出现在设备 `abcd` 中（8.0.0 实机曾因此报 `ModuleNotFoundError: No module named 'guncat_office'`）。提升后升级安装会重建一次 `abcd`，`abcde` 用户目录保留，手动 `pip install` 的包会丢。
 
 解压完成前 `run_command` 会返回明确的「内置终端还没有就绪（已解压 N 个文件）」，
 设置页轮询显示进度。只提供 **arm64**；非 arm64 设备自动建议切系统 Shell。
@@ -243,6 +243,8 @@ XlsxWriter 来自 `scripts/python-preset-packages.txt`，均已内置；新增 i
 `GUNCAT_AIGC_MARK` 环境变量与 `aigc_mark.conf` 控制。
 
 > 旧设备升级：`guncat_office` 是靠提升 `TermuxBootstrap.VERSION` 触发 bootstrap 重建后才出现的；`--verify` 通过只证明资产 zip 正确，不代表已安装旧版的设备会重新解压。只重打 APK 而不提升 VERSION 时，真机 `import guncat_office` 仍会报缺模块。
+
+> **Android 本地字体解析补丁（上游 guncat_office 4.0.0 尚未包含）**：真机 `/system/fonts` 只有常规 CJK 字体、没有粗体 CJK/Arial/Impact/Consolas 时，上游 `core.resolve_font(family, bold=True)` 原本会对所有字族返回 `None`，`pil_font` 退化为不可缩放的默认字体，预览里粗体标题/大数字/刻度消失且测宽严重偏小。本仓库的 `resources/python/guncat_office/core.py` 已修复：候选按「目标字族 → 同字族常规体 → 通用 CJK 无衬线（HarmonyOS Sans / Noto CJK）→ `guncat_fonts.path()`」逐级回退，精确匹配兼容空格/下划线文件名，`pil_font` 的 `None` 分支优先用 `guncat_fonts.path()` 且缓存键包含 family/bold；`ppt.py` 的 QA 在 `resolve_font()` 全不可用时新增 `font_unresolved` 警告。`scripts/python-preset/guncat_fonts.py` 的 `SYSTEM_FONTS` 也把 `HarmonyOS_Sans_SC.ttf` 提前。**以后从上游整批同步 `resources/python/guncat_office` 时，若上游尚未合入该修复，必须保留这三处改动**（core.py 字体块、ppt.py QA 守卫与 `resolve_font` import、guncat_fonts.py 候选表），否则真机预览会再次缺字。
 
 与鸿蒙版唯一没对齐的是 `regex`：它是纯 C 扩展，Termux 主仓库和 TUR 都没有 arm64 包，
 设备上也没有编译器可以现场构建。

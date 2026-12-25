@@ -56,7 +56,7 @@ from .core import (
     DESIGN_W, DESIGN_H, AIGC_LABEL, Theme, get_theme, ensure_dir, normalize_color,
     contrast_ratio, readable_on, hex_to_rgb, rgb_to_hex, mix, lighten, darken,
     has_cjk, line_width_pt, prepare_image, make_contact_sheet, stamp_ooxml,
-    write_qa_report, new_produce_id, resolve_aigc,
+    write_qa_report, new_produce_id, resolve_aigc, resolve_font,
     is_latin_family as _is_latin_family, preview_latin_family,
 )
 from . import ppt_preview as _pv
@@ -2864,6 +2864,25 @@ class Deck:
         W, H = self.width, self.height
         if not self.slides:
             add("error", "no_slides", None, None, "Deck 中没有任何幻灯片；请先调用 deck.slide()")
+        try:
+            missing_fonts: set[str] = set()
+            for s in self.slides:
+                for sh in s.shapes:
+                    if sh.kind not in ("text", "rich"):
+                        continue
+                    for p in ((sh.meta.get("layout") or {}).get("paras") or []):
+                        for r in (p.get("runs") or []):
+                            if not str(r.get("text", "")).strip():
+                                continue
+                            fam = str(r.get("font") or "")
+                            if resolve_font(fam, bool(r.get("bold"))) is None:
+                                missing_fonts.add(f"{fam or '?'}{' (bold)' if r.get('bold') else ''}")
+            if missing_fonts:
+                add("warning", "font_unresolved", None, None,
+                    "预览/测量字体不可用，已退回默认字体（可能缺字或测宽失真）：" + ", ".join(sorted(missing_fonts)) +
+                    "；请检查 /system/fonts 或设置 GUNCAT_FONT_DIR")
+        except Exception:
+            pass
         timeline: list[dict] = []
         morph_report: list[dict] = []
         slide_info: list[dict] = []

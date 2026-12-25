@@ -412,24 +412,42 @@ def has_cjk(text: str) -> bool:
 _FONT_FILES = {
     # 无衬线中文
     "sans_cjk": ["HarmonyOS_Sans_SC.ttf", "HarmonyOS_Sans_SC_Regular.ttf",
-                 "NotoSansCJK-Regular.ttc", "NotoSansSC-Regular.ttf", "SourceHanSansSC-Regular.otf",
-                 "ShuS-SC.ttf", "DroidSansFallbackFull.ttf", "msyh.ttc", "msyh.ttf", "simhei.ttf"],
+                 "NotoSansCJK-Regular.ttc", "NotoSansSC-Regular.ttf", "NotoSansSC-Regular.otf",
+                 "NotoSansCJKsc-Regular.otf", "SourceHanSansCN-Regular.otf",
+                 "SourceHanSansSC-Regular.otf", "ShuS-SC.ttf", "DroidSansFallbackFull.ttf",
+                 "DroidSansFallback.ttf", "msyh.ttc", "msyh.ttf", "simhei.ttf"],
     "sans_cjk_bold": ["HarmonyOS_Sans_SC_Bold.ttf", "HarmonyOS_Sans_SC_Medium.ttf",
                       "NotoSansCJK-Bold.ttc", "NotoSansSC-Bold.otf", "NotoSansSC-Bold.ttf",
-                      "msyhbd.ttc", "msyhbd.ttf", "simhei.ttf", "msyh.ttc", "SourceHanSansSC-Regular.otf"],
+                      "msyhbd.ttc", "msyhbd.ttf", "simhei.ttf", "msyh.ttc",
+                      # Android 常见只有常规 CJK 字体：粗体缺字时退化到常规体，保证可见与测宽正确
+                      "HarmonyOS_Sans_SC.ttf", "HarmonyOS_Sans_SC_Regular.ttf",
+                      "NotoSansCJK-Regular.ttc", "NotoSansSC-Regular.ttf", "NotoSansSC-Regular.otf",
+                      "SourceHanSansSC-Regular.otf"],
     "serif_cjk": ["NotoSerifCJK-Regular.ttc", "NotoSerifSC-Regular.otf", "NotoSerifSC-Regular.ttf",
-                  "SourceHanSerifSC-Regular.otf", "STSong.ttf", "simsun.ttc", "msyh.ttc", "SourceHanSansSC-Regular.otf"],
+                  "SourceHanSerifSC-Regular.otf", "STSong.ttf", "simsun.ttc", "msyh.ttc",
+                  "HarmonyOS_Sans_SC.ttf", "NotoSansCJK-Regular.ttc", "SourceHanSansSC-Regular.otf"],
     "serif_cjk_bold": ["NotoSerifCJK-Bold.ttc", "NotoSerifSC-Bold.otf", "NotoSerifSC-Bold.ttf",
-                       "SourceHanSerifSC-Bold.otf", "simsun.ttc", "msyhbd.ttc", "simhei.ttf", "SourceHanSansSC-Regular.otf"],
+                       "SourceHanSerifSC-Bold.otf", "simsun.ttc", "msyhbd.ttc", "simhei.ttf",
+                       "NotoSerifCJK-Regular.ttc", "STSong.ttf", "simsun.ttc", "msyh.ttc",
+                       "HarmonyOS_Sans_SC.ttf", "NotoSansCJK-Regular.ttc", "SourceHanSansSC-Regular.otf"],
     "mono": ["consola.ttf", "consolab.ttf", "DejaVuSansMono.ttf", "SFMono-Regular.otf",
-             "NotoSansMono-Regular.ttf", "Courier New.ttf", "SourceHanSansSC-Regular.otf"],
-    "latin_sans": ["arial.ttf", "Arial.ttf", "Helvetica.ttf", "DejaVuSans.ttf", "SourceHanSansSC-Regular.otf"],
-    "latin_sans_bold": ["arialbd.ttf", "Arial Bold.ttf", "Helvetica-Bold.ttf", "DejaVuSans-Bold.ttf", "SourceHanSansSC-Regular.otf"],
-    "latin_serif": ["georgia.ttf", "Georgia.ttf", "times.ttf", "Times New Roman.ttf", "DejaVuSerif.ttf", "SourceHanSansSC-Regular.otf"],
-    "latin_serif_bold": ["georgiab.ttf", "Georgia Bold.ttf", "timesbd.ttf", "Times New Roman Bold.ttf", "DejaVuSerif-Bold.ttf", "SourceHanSansSC-Regular.otf"],
-    "display_black": ["impact.ttf", "ariblk.ttf", "Arial Black.ttf", "impact.ttf", "arialbd.ttf", "SourceHanSansSC-Regular.otf"],
-    "hand": ["STXINGKA.TTF", "STKAITI.TTF", "simkai.ttf", "kaiu.ttf", "STKaiti.ttf", "georgia.ttf", "SourceHanSansSC-Regular.otf"],
-    "hand_bold": ["STXINGKA.TTF", "STKAITI.TTF", "simkai.ttf", "kaiu.ttf", "STKaiti.ttf", "georgiab.ttf", "SourceHanSansSC-Regular.otf"],
+             "NotoSansMono-Regular.ttf", "Courier New.ttf", "HarmonyOS_Sans_SC.ttf",
+             "NotoSansCJK-Regular.ttc", "SourceHanSansSC-Regular.otf"],
+    "latin_sans": ["arial.ttf", "Arial.ttf", "Helvetica.ttf", "DejaVuSans.ttf",
+                   "HarmonyOS_Sans_SC.ttf", "NotoSansCJK-Regular.ttc", "SourceHanSansSC-Regular.otf"],
+    "latin_sans_bold": ["arialbd.ttf", "Arial Bold.ttf", "Helvetica-Bold.ttf", "DejaVuSans-Bold.ttf",
+                        "HarmonyOS_Sans_SC.ttf", "NotoSansCJK-Regular.ttc", "SourceHanSansSC-Regular.otf"],
+    "latin_serif": ["georgia.ttf", "Georgia.ttf", "times.ttf", "Times New Roman.ttf", "DejaVuSerif.ttf",
+                    "NotoSerifCJK-Regular.ttc", "HarmonyOS_Sans_SC.ttf", "SourceHanSansSC-Regular.otf"],
+    "latin_serif_bold": ["georgiab.ttf", "Georgia Bold.ttf", "timesbd.ttf", "Times New Roman Bold.ttf",
+                         "DejaVuSerif-Bold.ttf", "NotoSerifCJK-Regular.ttc", "HarmonyOS_Sans_SC.ttf",
+                         "SourceHanSansSC-Regular.otf"],
+    "display_black": ["impact.ttf", "ariblk.ttf", "Arial Black.ttf", "impact.ttf", "arialbd.ttf",
+                      "HarmonyOS_Sans_SC.ttf", "NotoSansCJK-Regular.ttc", "SourceHanSansSC-Regular.otf"],
+    "hand": ["STXINGKA.TTF", "STKAITI.TTF", "simkai.ttf", "kaiu.ttf", "STKaiti.ttf", "georgia.ttf",
+             "HarmonyOS_Sans_SC.ttf", "NotoSansCJK-Regular.ttc", "SourceHanSansSC-Regular.otf"],
+    "hand_bold": ["STXINGKA.TTF", "STKAITI.TTF", "simkai.ttf", "kaiu.ttf", "STKaiti.ttf", "georgiab.ttf",
+                  "HarmonyOS_Sans_SC.ttf", "NotoSansCJK-Regular.ttc", "SourceHanSansSC-Regular.otf"],
 }
 
 _FONT_DIRS_CACHE: Optional[list[Path]] = None
@@ -497,6 +515,18 @@ def _find_font_file(candidates: Sequence[str]) -> Optional[Path]:
     return None
 
 
+def _fallback_font_file() -> Optional[Path]:
+    """系统候选表全部落空时的最后兜底：guncat_fonts.path()（Android 系统字库 / 随包字体）。"""
+    try:
+        import guncat_fonts  # type: ignore
+        p = guncat_fonts.path()
+        if p and Path(p).is_file():
+            return Path(p)
+    except Exception:
+        pass
+    return None
+
+
 def _font_kind(family: str) -> str:
     f = (family or "").lower()
     if any(k in f for k in ("consolas", "mono", "courier", "code", "menlo", "monaco")):
@@ -512,47 +542,78 @@ def _font_kind(family: str) -> str:
     return "sans_cjk"
 
 
-def resolve_font(family: str, bold: bool = False) -> Optional[Path]:
-    """返回预览/排版测量实际使用的字体文件路径。"""
+def _font_candidate_keys(family: str, bold: bool) -> list[str]:
+    """按优先顺序列出候选键：目标字族 → 同字族常规体 → 通用 CJK 无衬线（覆盖拉丁与中文）。"""
     kind = _font_kind(family)
-    # 若字体名本身就是系统里的拉丁字体，优先精确匹配（Windows/Linux）
-    f = (family or "").strip()
-    exact_candidates = []
-    if f:
-        clean = f.replace(" ", "")
-        exact_candidates = [f + ".ttf", clean + ".ttf", f + ".ttc", clean + ".ttc", f + ".otf"]
-        if bold:
-            exact_candidates = [f + "bd.ttf", clean + "bd.ttf", f + "-Bold.ttf", clean + "-Bold.ttf"] + exact_candidates
-    for name in exact_candidates:
-        for d in _font_dirs():
-            p = d / name
-            try:
-                if p.is_file():
-                    return p
-            except Exception:
-                pass
+    keys: list[str] = []
     if kind == "mono":
-        return _find_font_file(_FONT_FILES["mono"])
-    if kind == "serif":
-        return _find_font_file(_FONT_FILES["serif_cjk_bold" if bold else "serif_cjk"])
-    if kind == "black":
-        return _find_font_file(_FONT_FILES["display_black"])
-    if kind == "hand":
-        return _find_font_file(_FONT_FILES["hand_bold" if bold else "hand"])
-    if kind == "latin_sans" and not has_cjk(f):
-        return _find_font_file(_FONT_FILES["latin_sans_bold" if bold else "latin_sans"])
-    return _find_font_file(_FONT_FILES["sans_cjk_bold" if bold else "sans_cjk"])
+        keys.append("mono")
+    elif kind == "serif":
+        keys.extend(["serif_cjk_bold", "serif_cjk"] if bold else ["serif_cjk"])
+    elif kind == "black":
+        keys.append("display_black")
+    elif kind == "hand":
+        keys.extend(["hand_bold", "hand"] if bold else ["hand"])
+    elif kind == "latin_sans" and not has_cjk(family):
+        keys.extend(["latin_sans_bold", "latin_sans"] if bold else ["latin_sans"])
+    else:
+        keys.extend(["sans_cjk_bold", "sans_cjk"] if bold else ["sans_cjk"])
+    keys.extend(["sans_cjk_bold", "sans_cjk"] if bold else ["sans_cjk"])
+    out: list[str] = []
+    for k in keys:
+        if k not in out:
+            out.append(k)
+    return out
+
+
+def resolve_font(family: str, bold: bool = False) -> Optional[Path]:
+    """返回预览/排版测量实际使用的字体文件路径。
+
+    任何字体族在候选全部缺失时都会退化到可用的常规 CJK 字体（Android 上为
+    HarmonyOS Sans / Noto CJK），再退到 guncat_fonts.path()；只有设备完全没有可用字体时才
+    返回 None。粗体缺字体时用常规体测量与绘制，保证可见、宽度与换行正确（写出到
+    .pptx/.docx/.xlsx 的字体名与 bold 标记不受影响）。
+    """
+    f = (family or "").strip()
+    # 若字体名本身就是系统里的字体，优先精确匹配（兼容空格/下划线两种文件名写法）
+    exact_candidates: list[str] = []
+    if f:
+        variants: list[str] = []
+        for v in (f, f.replace(" ", ""), f.replace(" ", "_"), f.replace("_", " ")):
+            if v and v not in variants:
+                variants.append(v)
+        if bold:
+            for v in variants:
+                exact_candidates.extend([v + "bd.ttf", v + "bd.ttc", v + "bd.otf",
+                                         v + "-Bold.ttf", v + "-Bold.otf", v + "-bold.ttf", v + "-bold.otf",
+                                         v + "_Bold.ttf", v + "_Bold.otf", v + " Bold.ttf"])
+        for v in variants:
+            exact_candidates.extend([v + ".ttf", v + ".ttc", v + ".otf"])
+    found: Optional[Path] = _find_font_file(exact_candidates) if exact_candidates else None
+    if found is not None:
+        return found
+    for key in _font_candidate_keys(family, bold):
+        found = _find_font_file(_FONT_FILES[key])
+        if found is not None:
+            return found
+    return _fallback_font_file()
 
 
 _PIL_FONT_CACHE: dict[tuple, Any] = {}
 
 
 def pil_font(family: str, size_px: float, bold: bool = False, italic: bool = False):
-    """获取 Pillow 字体对象。size_px 为像素字号。"""
+    """获取 Pillow 字体对象。size_px 为像素字号。
+
+    解析顺序与 resolve_font 一致；p 为空时先尝试 guncat_fonts.path() 的可缩放字体，
+    再退 Pillow 默认字体；默认字体的缓存键带上 family/bold，避免不同字体族共用同一缓存项。
+    """
     from PIL import ImageFont
     p = resolve_font(family, bold)
+    if p is None:
+        p = _fallback_font_file()
     size = max(1, int(round(size_px)))
-    key = (str(p) if p else "default", size)
+    key = (str(p) if p is not None else "default|" + str(family) + "|" + ("bold" if bold else "regular"), size)
     if key in _PIL_FONT_CACHE:
         return _PIL_FONT_CACHE[key]
     try:
@@ -560,11 +621,14 @@ def pil_font(family: str, size_px: float, bold: bool = False, italic: bool = Fal
             # ttc/otf 默认 index 0 即为 Regular/Bold 常用面
             font = ImageFont.truetype(str(p), size)
         else:
-            font = ImageFont.load_default()
+            try:
+                font = ImageFont.load_default(size=size)
+            except TypeError:
+                font = ImageFont.load_default()
     except Exception:
+        fallback = _fallback_font_file()
         try:
-            import guncat_fonts  # type: ignore
-            font = ImageFont.truetype(guncat_fonts.path(), size) if guncat_fonts.path() else ImageFont.load_default()
+            font = ImageFont.truetype(str(fallback), size) if fallback is not None else ImageFont.load_default()
         except Exception:
             font = ImageFont.load_default()
     _PIL_FONT_CACHE[key] = font
