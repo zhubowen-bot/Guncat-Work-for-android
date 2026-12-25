@@ -32,61 +32,22 @@
 - 交付前跑 `npm run typecheck` 与 `node --check scripts/ipc-check.mjs`。
 
 
-## 跨端同步（以鸿蒙版为上游，面向后续「把版本同步到 x.y.z」）
+## 跨端同步（以鸿蒙版为上游；维护者说「把版本同步到 x.y.z」时按此执行）
 
-本仓库主要服务 Android 端（同时保留 Electron 桌面构建）。维护者以后只需说「把版本同步到 x.y.z」，默认按本节执行。
-
-### 1. 先定位差异
-- 上游参考仓库：同级目录 `../Guncat-Work-for-hmos`（只读参考，不改它）。
-- `git -C ../Guncat-Work-for-hmos log --oneline --decorate -40`、`git tag --sort=-creatordate` 找到目标版本对应的提交/tag；以上次同步版本（如 `v7.3.0`）..HEAD 为范围。
-- 读上游 `CHANGELOG.md` 新版本一节；用 `git diff --stat v<上次>..HEAD -- entry/src/main/ets entry/src/main/resources/rawfile tooling ...` 列清单，再对照本仓库 `CHANGELOG.md`/`src` 判断哪些已实现、哪些是鸿蒙专属、哪些要移植。
-
-### 2. 取舍规则（功能对齐，不是代码对齐）
-- **要同步**：功能与交互行为（设置入口、开关、页面、工具、提示词规则、数据格式、产品行为，如更新日志、AI 生成标识、文件管理、个性化指令逐条开关、工作模式产物选择、去掉强制自检报告和 mermaid、交互模式一句话总结、会话空草稿回收、模型配置指引等）；请求/内核逻辑（Files API 图片引用、摘要超限重试、压缩保留用户原话、项目指令自动载入、只读命令并发、技能 v2、产物汇总规则等）；提示词与技能资产的内容（但把鸿蒙工具名/平台描述改成 Android 真实能力）。
-- **不同步**：鸿蒙外观/视觉重做（卡片白底描边阴影、选项卡外框、侧栏胶囊/玻璃选中态、品牌蓝列表行、系统 SymbolGlyph 图标与去圆底、字号/圆角/间距、输入区悬浮改造等）；鸿蒙平台专属（targetSdk/API、ArkUI/ArkTS 实现、CoreSpeechKit、原生 CPython 异步/调度/内存回收等性能优化、hvigor 构建）；上游仓库治理（CI、GitHub Actions、Agents.md/协作规则、CodeQL/AI review、pre-commit、贡献者名单、发布 tag 校验等），本仓库保持简单，不引入。hmos 的「玩转应用」等鸿蒙应用内资产也不搬。
-- 有疑问时以**用户在 Android 上能不能用到同一功能**为准；只是「看起来像鸿蒙版」的改动一律不做。
-
-### 2.1 更新日志 / 发布说明：统一复用鸿蒙版，不要自己写
-- 上游 `Guncat-Work-for-hmos` 的 `docs/releases/` 与 `rawfile/releases/` 是三端共用的更新日志；Android 应用内「更新日志」整批复用上游 `rawfile/releases/*.md` 与 `src/core/common/ReleaseNotes.ts`（保持文件、标题与固定顺序，只做 LF 换行统一），**不要按当前端是否已发过滤**（如 `v8.0.0-preview` 也要原样包含）。
-- **区分两个东西**：`resources/releases/`（应用内「更新日志」）三端共用，整批复用上游，**不要自己撰写、生成、改写或编造**，也不要从 `CHANGELOG.md` 拆节生成；`CHANGELOG.md` 是本仓库 Android 自己的更新记录，**必须保留并维护本版条目（如 `## 8.0.0`：Android 实际同步的功能、修复、验证与未同步项），不要把它删回同步前，也不要用它覆盖上游 release**。正式版 release 说明由维护者统一三端后在上游补充，同步时原样带过来；版本号按要求同步到 `x.y.z` 即可，不用操心 GitHub tag。
-
-### 3. 文件映射速查
-| 上游（ArkTS/ets） | 本仓库（Android/TS） |
-| --- | --- |
-| `entry/src/main/ets/common/*` 纯逻辑 | `src/core/common/*`（无 `@kit.*` 依赖的可直接复制并转 LF） |
-| `entry/src/main/ets/model/*` | `src/core/model/*` |
-| `entry/src/main/ets/export/*.ets` | `src/core/export/*.ts`（按功能点改，注意 Android 已有 TS 生成器） |
-| `service/AgentLoopService.ts`、`ChatService.ts`、`common/PromptBuilder.ts` | 同名 `src/core/...` |
-| `service/WorkFileService.ts`、`WorkToolRunner.ets`、`WorkSkillService.ts` | `src/core/service/...`（Android 已做平台适配，**不可整文件覆盖**，用 `git diff v<旧>..HEAD` 逐段移植） |
-| `viewmodel/ChatViewModel.ets` | `src/main/session/SessionManager.ts`（工具调度、压缩、快照、会话状态）+ `src/renderer/src/store.ts` + `src/mobile/host/index.ts` / `src/main/ipc.ts` |
-| `pages/views/components/*.ets`（ArkUI） | `src/renderer/src/components/*.tsx`、`src/renderer/src/guncat-ui/*`、`src/renderer/src/styles.css`；窄屏另查 `src/mobile/mobile.css` |
-| `views/GuncatUi*.ets`、`common/GuncatUi*.ts` | `src/renderer/src/guncat-ui/*` + `src/core/common/GuncatUi*.ts`（`GuncatUiPaint.ts` 是共享几何纯逻辑） |
-| `rawfile/{skills,releases,guides,licenses,interactive-tier-*.md}` | `resources/{skills,releases,guides,licenses,interactive-tier-*.md}`（`releases` 与 `ReleaseNotes.ts` **整批复用上游**，见 2.1） |
-| `tooling/python/local-pkgs/<pkg>` | `resources/python/<pkg>`（如 `guncat_office`），由 `scripts/add-python-preset.py` 注入内置 Python |
-| `service/PythonService.ts` 等原生运行库 | 不移植；Android 用内置 Termux Python 子进程，纯 Python 包写入 bootstrap |
-| `entryability`、`module.json5`、`build-profile.json5` | `android/` 对应部分；通常只改版本号 |
-
-### 4. 落地步骤与坑
-1. 先复制**纯逻辑新模块**（common/model 无平台依赖的）并转 LF；把新增常量补进 `Constants.ts`。旧文件用脚本改（本机 `ops_edit_file` 会因 NTFS 元数据报 METADATA_UNSUPPORTED，先写 python 脚本到 `.tmp/` 再执行）。
-2. **不整文件覆盖已适配的核心服务**：`WorkFileService`、`SessionManager`、`PromptBuilder`、`AgentLoopService`、`ChatService`、`GuncatUi*` 渲染层等，保留 Android 已有补丁（`run_command` 审批、工作区镜像、Android POSIX 路径、Electron/WebView 分叉、旧会话兼容等）。
-3. **资源整批同步**：技能库可直接「删除旧 `resources/skills` → 复制上游 `rawfile/skills`」；检查技能脚本依赖的纯 Python 包已列入 `scripts/python-preset-packages.txt` 或 `resources/python`，然后 `python scripts/add-python-preset.py --verify`（需要时重跑脚本更新 `android/.../bootstrap-aarch64.zip`；该 zip 约 200MB+，不入库）。**只要 bootstrap zip 内容变了（新增/更新 Python 包、`resources/python`、工具链或库），就必须同时提升 `TermuxBootstrap.VERSION`**，否则已安装旧版的设备会跳过解压、只看到旧内容（8.0.0 实机曾因只加了 `guncat_office` 没升 `VERSION` 而报 `ModuleNotFoundError: No module named guncat_office`）。移动端 `src/mobile/resources.ts` 要把技能文本与二进制资源（png/docx 等）都装进 memfs `/guncat/resources`；桌面端 `ResourceManager` 直接读 `resources/`。
-4. **Android 没有 `run_python`/`shell` 工具**：只有 `run_command`（真实 bash/内置 python3）。上游技能正文与提示词里的 `run_python`/`shell` 不要新增伪工具；在 `load_skill` 时统一加映射说明（`run_command(python3 .skills/<id>/scripts/xxx.py ...)`）或改写为 Android 工具名。`run_js`/`transform_file` 保留为旧版兼容。
-5. **界面**：新增页面沿用 Android 设置/全屏页/窄屏规范；样式放各自 CSS/模块，避免多人同时改 `styles.css`。跨端共享 React 组件只通过 `window.guncat` 契约访问宿主；新增 IPC/桥接要同时实现 `src/main/ipc.ts`+`src/preload/index.ts` 与 `src/mobile/host/index.ts`，并更新 `src/ipc/contract.ts`、`src/renderer/src/env.d.ts`。
-6. **Android 本地补丁要防上游覆盖**：`resources/python/guncat_office` 是上游 `tooling/python/local-pkgs/guncat_office` 的副本，但本仓库已针对 Android 真机打了两处本地修复——(a) `core.py` 字体解析回退（只有常规 CJK 字体时粗体/拉丁族不再落空，`pil_font` 走 `guncat_fonts.path()`，缓存键含 family/bold）；(b) `ppt.py` QA 的 `font_unresolved` 警告；另 `scripts/python-preset/guncat_fonts.py` 的系统字体候选包含 `HarmonyOS_Sans_SC.ttf`。整批同步上游该目录后要检查补丁是否还在，不在就回补（详见 `docs/ANDROID.md` 4.6）；长期应推动上游合入。
-7. **AI 生成标识**：开关默认关闭；显式（界面角标/复制/导出）与隐式（OOXML `docProps/custom.xml`、SVG `metadata#aigc-mark`、PNG tEXt）都只在打开时写入；Python 侧读 `GUNCAT_AIGC_MARK`（两套 `shellExec.buildCleanEnv` 从 `AigcMark.isEnabled()` 注入；桌面另设 `PYTHONPATH=<resources>/python` 以 import `guncat_office`）；主进程 `SessionManager` 同步 `AigcMark.setEnabled`，渲染层 `aigcState` 独立同步；包名统一 `com.guncat.work`。
-8. **验证**：`npm run typecheck`；`npm run smoke`（或分项）；`node scripts/android-check.mjs`（视环境）；最后**必须重新打包 APK**：`npm run dist:android` → `release/Guncat-Work-<version>-android.apk`，报告路径/版本/体积；失败如实报告步骤与输出。
-
-### 5. 版本同步清单（以后每版照着勾）
-- [ ] `package.json` 的 `version` 与 `package-lock.json` 根版本
-- [ ] `src/core/common/Constants.ts` 的 `Constants.APP_VERSION`
-- [ ] `android/app/src/main/AndroidManifest.xml` 的 `android:versionName`（`versionCode` 由构建脚本按分钟生成、只增不减，不手改）
-- [ ] `README.md` / `README_EN.md` 徽章、安装包文件名、能力表/工具数/技能数；`installer/README.md` 等处版本引用
-- [ ] 应用内更新日志整批复用上游：删除旧 `resources/releases/` → 复制上游 `rawfile/releases/*.md`；`src/core/common/ReleaseNotes.ts` 复制上游固定顺序索引（三端共用，含预览版；勿自写、勿按已发端过滤、勿改顺序）；不要从 `CHANGELOG.md` 生成 release
-- [ ] `CHANGELOG.md` 保留并更新 Android 本版条目（如 `## 8.0.0`：功能/修复/验证/未同步项），不要删回同步前，不要拿它替代上游 release
-- [ ] `docs/ANDROID.md`（Python 包/技能/资源/版本说明）、`docs/PORTING.md` 如涉及；`AGENTS.md` 补充本版取舍
-- [ ] `npm run typecheck`、`npm run smoke`、`npm run dist:android`；核对 APK 版本号/体积后提交（`type(scope): 中文摘要`）
-
-### 6. 8.0.0 已做取舍（后续判断可复用）
-- 已同步：设置内更新日志、AI生成标识开关（默认关）与合规许可页、模型配置指引页、个性化指令逐条开关、图片 Files API 与 `view_image` URL 直传、聊天历史图片迁移、工作模式 `select_artifacts` 与去 mermaid/自检报告、交互模式一句话总结与图表/卡片布局功能修补及提示词、能力调度八档丰富度、文件管理入口与页面（筛选/排序/浏览/预览/导出分享/重命名删除上传新建文件夹）、同一模式只保留一条空草稿、只读 shell 并发、摘要超限重试与压缩保留用户原话、项目指令自动载入、技能体系重构为可执行 Agent Skills v2（技能库 + 提取资源 + 随包 Python `guncat_office` Office Studio 引擎）。
-- 更新日志/记录：应用内「更新日志」**整批复用鸿蒙版三端 release**（`v8.0.0-preview`、`v7.3.0`、`v7.2.0`、`v7.1.0`、`v7.0.0-alpha`、`v7.0.0`、`v6.3.0`、`v6.2.0` 共 8 篇，顺序同上游），`ReleaseNotes.ts` 同上游；`CHANGELOG.md` 保留 Android 8.0.0 条目（功能、bootstrap/预览字体修复、验证与未同步说明），不用于生成 release。实机修复：`TermuxBootstrap.VERSION` 提升到 r2 以重建 bootstrap 补齐 `guncat_office`；`guncat_office` 字体回退为 Android 本地补丁（见 4.6）。
-- 未同步（有意）：侧栏新建/表格提取改列表行与玻璃选中样式、交互模式卡片白底描边阴影、选项卡统一外框、系统矢量图标去圆底、输入区/字号等纯视觉改版；HarmonyOS targetSdk 26、原生 CPython 异步/调度/内存回收等性能与平台项；上游 CI/工作流/Agents/贡献者/CodeQL/release tag 等仓库治理。
+- 上游：同级目录 `../Guncat-Work-for-hmos`（只读，不改它）。用 `git tag --sort=-creatordate` / `git log` 找目标版本，以上次同步 tag..HEAD 为范围；读上游 `CHANGELOG.md` 新版本与 `git diff --stat` 清单，对照本仓库判断哪些已实现、哪些要移植。
+- **功能对齐，不是代码对齐**：同步功能、交互行为、提示词、技能资产与内核逻辑（鸿蒙工具名/平台描述改成 Android 真实能力）；不同步鸿蒙纯视觉重做（卡片样式、侧栏选中、系统图标、输入区外观等）、鸿蒙平台与性能项（targetSdk/ArkUI/原生 CPython 调度等）、上游仓库治理（CI/Actions/Agents/CodeQL/贡献者/tag 校验等）。判断标准：用户在 Android 上能否用到同一功能。
+- **更新日志 / CHANGELOG 边界**：应用内「更新日志」`resources/releases/` 与 `src/core/common/ReleaseNotes.ts` 整批复用上游（三端共用，含上游当时的预览版，原样、原顺序，只统一 LF 换行），**不要自己撰写或从 CHANGELOG 拆节生成**；`CHANGELOG.md` 是本仓库 Android 自己的更新记录，**保留并更新本版条目**，不要删回同步前，也不要用它替代上游 release。版本号按要求同步，不操心 GitHub tag。
+- **文件映射**：
+  - `common/*`、`model/*`（无平台依赖的纯逻辑）→ `src/core/common|model/`；`export/*.ets` → `src/core/export/*.ts`。
+  - `AgentLoopService / ChatService / PromptBuilder / WorkSkillService` → 同名 `src/core/`。
+  - `WorkFileService / WorkToolRunner` 与 `GuncatUi*` 渲染层：Android 已做适配，**不要整文件覆盖**，按上游 `git diff` 逐段移植并保留 Android 补丁。
+  - `viewmodel/ChatViewModel` → `src/main/session/SessionManager.ts` + `src/renderer/src/store.ts` + `src/main/ipc.ts` / `src/mobile/host/index.ts`。
+  - ArkUI `pages/views/components` → `src/renderer/src/components/`、`guncat-ui/`、`styles.css`；窄屏看 `src/mobile/mobile.css`。
+  - `rawfile/{skills,releases,guides,licenses,interactive-tier-*.md}` → `resources/`；`tooling/python/local-pkgs/<pkg>` → `resources/python/<pkg>`；`PythonService` 等原生运行库不移植（Android 用内置 Termux Python）。
+- **落地要点**：
+  1. 先复制纯逻辑新模块并转 LF，新增常量补进 `Constants.ts`。
+  2. 资源整批同步：技能库「删除旧 `resources/skills` → 复制上游 `rawfile/skills`」；检查脚本依赖的纯 Python 包并重跑 `python scripts/add-python-preset.py` + `--verify`。**bootstrap 内容有变（增删/更新 Python 包、工具链、库）必须同时提升 `TermuxBootstrap.VERSION`**，否则旧安装凭标记跳过解压、只看到旧内容（`--verify` 通过不能替代）；升级重建 `abcd` 时 `abcde` 保留、手动 `pip install` 会丢。移动端 `src/mobile/resources.ts` 还需把技能文本/二进制资源装入 memfs `/guncat/resources`。
+  3. Android 没有 `run_python`/`shell`，真实通道是 `run_command`（内置 bash + python3）：上游技能的这两处工具名不要新增伪工具，在 `load_skill` 统一附映射说明或改写；`run_js/transform_file` 仅保留兼容。
+  4. 新界面沿用 Android 设置/全屏页/窄屏规范，样式放独立 CSS；跨端共享 React 组件只经 `window.guncat`，新增接口要同时实现 `main/ipc.ts`+`preload` 与 `mobile/host/index.ts`，并更新 `contract.ts`、`env.d.ts`。
+  5. `resources/python/guncat_office` 是上游副本，但 Android 本地有字体回退/QA 字体守卫补丁（见 `docs/ANDROID.md` 4.6）；整批同步该目录后若上游尚未合入，需保留/回补，长期推动上游。
+- **版本清单**：`package.json` + `package-lock.json`、`Constants.APP_VERSION`、`AndroidManifest.xml` 的 `versionName`（`versionCode` 由构建脚本生成、不手改）、README/README_EN 徽章与安装包名、`installer/README.md`；`CHANGELOG.md` 保留并更新本版；`resources/releases` 与 `ReleaseNotes.ts` 复制上游；`docs/ANDROID.md` 如涉及；`npm run typecheck`、`npm run smoke`（或分项）、`node scripts/android-check.mjs`、`npm run dist:android` 出 `release/Guncat-Work-<version>-android.apk` 后提交。
