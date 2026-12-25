@@ -45,6 +45,10 @@
 - **不同步**：鸿蒙外观/视觉重做（卡片白底描边阴影、选项卡外框、侧栏胶囊/玻璃选中态、品牌蓝列表行、系统 SymbolGlyph 图标与去圆底、字号/圆角/间距、输入区悬浮改造等）；鸿蒙平台专属（targetSdk/API、ArkUI/ArkTS 实现、CoreSpeechKit、原生 CPython 异步/调度/内存回收等性能优化、hvigor 构建）；上游仓库治理（CI、GitHub Actions、Agents.md/协作规则、CodeQL/AI review、pre-commit、贡献者名单、发布 tag 校验等），本仓库保持简单，不引入。hmos 的「玩转应用」等鸿蒙应用内资产也不搬。
 - 有疑问时以**用户在 Android 上能不能用到同一功能**为准；只是「看起来像鸿蒙版」的改动一律不做。
 
+### 2.1 更新日志 / 发布说明：统一复用鸿蒙版，不要自己写
+- 上游 `Guncat-Work-for-hmos` 的 `docs/releases/` 与 `rawfile/releases/` 是三端共用的更新日志；Android 应用内「更新日志」整批复用上游 `rawfile/releases/*.md` 与 `src/core/common/ReleaseNotes.ts`（保持文件、标题与固定顺序，只做 LF 换行统一），**不要按当前端是否已发过滤**（如 `v8.0.0-preview` 也要原样包含）。
+- **不要自己撰写、生成、改写或编造任何发布说明/更新日志**：不要从 Android `CHANGELOG.md` 拆节生成，不要往 `CHANGELOG.md` 新增发布条目，也不要替维护者决定发布了什么。维护者统一三端后自然会更新上游 releases，同步时原样带过来即可；版本号按要求同步到 `x.y.z` 就行，不用操心发布说明与 GitHub tag。
+
 ### 3. 文件映射速查
 | 上游（ArkTS/ets） | 本仓库（Android/TS） |
 | --- | --- |
@@ -56,7 +60,7 @@
 | `viewmodel/ChatViewModel.ets` | `src/main/session/SessionManager.ts`（工具调度、压缩、快照、会话状态）+ `src/renderer/src/store.ts` + `src/mobile/host/index.ts` / `src/main/ipc.ts` |
 | `pages/views/components/*.ets`（ArkUI） | `src/renderer/src/components/*.tsx`、`src/renderer/src/guncat-ui/*`、`src/renderer/src/styles.css`；窄屏另查 `src/mobile/mobile.css` |
 | `views/GuncatUi*.ets`、`common/GuncatUi*.ts` | `src/renderer/src/guncat-ui/*` + `src/core/common/GuncatUi*.ts`（`GuncatUiPaint.ts` 是共享几何纯逻辑） |
-| `rawfile/{skills,releases,guides,licenses,interactive-tier-*.md}` | `resources/{skills,releases,guides,licenses,interactive-tier-*.md}` |
+| `rawfile/{skills,releases,guides,licenses,interactive-tier-*.md}` | `resources/{skills,releases,guides,licenses,interactive-tier-*.md}`（`releases` 与 `ReleaseNotes.ts` **整批复用上游**，见 2.1） |
 | `tooling/python/local-pkgs/<pkg>` | `resources/python/<pkg>`（如 `guncat_office`），由 `scripts/add-python-preset.py` 注入内置 Python |
 | `service/PythonService.ts` 等原生运行库 | 不移植；Android 用内置 Termux Python 子进程，纯 Python 包写入 bootstrap |
 | `entryability`、`module.json5`、`build-profile.json5` | `android/` 对应部分；通常只改版本号 |
@@ -75,11 +79,11 @@
 - [ ] `src/core/common/Constants.ts` 的 `Constants.APP_VERSION`
 - [ ] `android/app/src/main/AndroidManifest.xml` 的 `android:versionName`（`versionCode` 由构建脚本按分钟生成、只增不减，不手改）
 - [ ] `README.md` / `README_EN.md` 徽章、安装包文件名、能力表/工具数/技能数；`installer/README.md` 等处版本引用
-- [ ] `CHANGELOG.md` 新增 `## x.y.z（日期）`（只记 Android 版，按主题写功能/修复/验证，并注明未同步的鸿蒙视觉/性能项）
-- [ ] `resources/releases/v<x.y.z>.md` 与 `src/core/common/ReleaseNotes.ts` 固定顺序索引（历史版从本仓库 `CHANGELOG.md` 各节生成，不照搬鸿蒙发布说明）
+- [ ] 应用内更新日志整批复用上游：删除旧 `resources/releases/` → 复制上游 `rawfile/releases/*.md`；`src/core/common/ReleaseNotes.ts` 复制上游固定顺序索引（三端共用，含预览版；勿自写、勿按已发端过滤、勿改顺序）；`CHANGELOG.md` 不动，不自行撰写/生成任何发布说明
 - [ ] `docs/ANDROID.md`（Python 包/技能/资源/版本说明）、`docs/PORTING.md` 如涉及；`AGENTS.md` 补充本版取舍
 - [ ] `npm run typecheck`、`npm run smoke`、`npm run dist:android`；核对 APK 版本号/体积后提交（`type(scope): 中文摘要`）
 
 ### 6. 8.0.0 已做取舍（后续判断可复用）
 - 已同步：设置内更新日志、AI生成标识开关（默认关）与合规许可页、模型配置指引页、个性化指令逐条开关、图片 Files API 与 `view_image` URL 直传、聊天历史图片迁移、工作模式 `select_artifacts` 与去 mermaid/自检报告、交互模式一句话总结与图表/卡片布局功能修补及提示词、能力调度八档丰富度、文件管理入口与页面（筛选/排序/浏览/预览/导出分享/重命名删除上传新建文件夹）、同一模式只保留一条空草稿、只读 shell 并发、摘要超限重试与压缩保留用户原话、项目指令自动载入、技能体系重构为可执行 Agent Skills v2（技能库 + 提取资源 + 随包 Python `guncat_office` Office Studio 引擎）。
+- 更新日志：应用内「更新日志」**整批复用鸿蒙版三端 release**（`v8.0.0-preview`、`v7.3.0`、`v7.2.0`、`v7.1.0`、`v7.0.0-alpha`、`v7.0.0`、`v6.3.0`、`v6.2.0` 共 8 篇，顺序同上游），`ReleaseNotes.ts` 同上游；未自行撰写任何发布说明，`CHANGELOG.md` 保持原样。
 - 未同步（有意）：侧栏新建/表格提取改列表行与玻璃选中样式、交互模式卡片白底描边阴影、选项卡统一外框、系统矢量图标去圆底、输入区/字号等纯视觉改版；HarmonyOS targetSdk 26、原生 CPython 异步/调度/内存回收等性能与平台项；上游 CI/工作流/Agents/贡献者/CodeQL/release tag 等仓库治理。
