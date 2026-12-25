@@ -23,6 +23,8 @@ export class PersonalInstruction {
   content: string = '';
   // 生效范围: 至少一项, 取值见文件头说明
   scopes: string[] = [];
+  // 是否启用: 关闭后保留名称/正文/范围, 但不再拼进系统提示词; 旧存档缺省视为启用
+  enabled: boolean = true;
   // 最近一次保存时间(毫秒), 列表排序/展示用
   updatedAt: number = 0;
 
@@ -32,6 +34,7 @@ export class PersonalInstruction {
     item.name = PersonalInstruction.clampText(name, PersonalInstruction.MAX_NAME_CHARS);
     item.content = PersonalInstruction.clampText(content, PersonalInstruction.MAX_CONTENT_CHARS);
     item.scopes = PersonalInstruction.normalizeScopes(scopes);
+    item.enabled = true;
     item.updatedAt = Date.now();
     return item;
   }
@@ -99,6 +102,9 @@ export class PersonalInstruction {
     if (item.updatedAt <= 0) {
       item.updatedAt = Date.now();
     }
+    // 是否启用: 旧存档没有该字段时按启用处理; 只有显式 false 才视为关闭
+    const enabledObj: unknown = json['enabled'];
+    item.enabled = typeof enabledObj === 'boolean' ? enabledObj : true;
     return item;
   }
 
@@ -138,6 +144,7 @@ export class PersonalInstruction {
       name: this.name,
       content: this.content,
       scopes: this.scopes.slice(),
+      enabled: this.enabled,
       updatedAt: this.updatedAt
     };
   }

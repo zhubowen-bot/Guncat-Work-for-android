@@ -981,3 +981,349 @@
   max-width: 100%;
   border-radius: 8px;
 }
+
+/* ===== 8.0 交互模式功能修补（沿用 Android 主题变量与卡片语言，不照搬鸿蒙白底描边阴影） ===== */
+
+/* 一句话总结: 卡片流末尾的固定结论条 */
+.gui-summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+}
+.gui-summary__icon {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 13px;
+}
+.gui-summary__body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.gui-summary__label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  line-height: 1.5;
+}
+.gui-summary__text {
+  margin-top: 2px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--text);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* 指标: 单位/口径紧跟数值同一行, 放不下才整体换行 */
+.gui-metric {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 7px;
+}
+.gui-metric__main {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 4px;
+  row-gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+}
+.gui-metric__value {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.3px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.gui-metric__sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* 卡片块: grid(两列) | list(单列整行); 奇数项最后一张自动占整行 */
+.gui-cardblock--grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+}
+.gui-cardblock--list {
+  grid-template-columns: minmax(0, 1fr);
+}
+.gui-cardblock__cell {
+  min-width: 0;
+}
+.gui-cardblock--grid > .gui-cardblock__cell--wide {
+  grid-column: 1 / -1;
+}
+.gui-carditem__title,
+.gui-carditem__body {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.gui-card-header__title,
+.gui-card-header__sub,
+.gui-inline-header__title,
+.gui-inline-header__desc,
+.gui-callout__title,
+.gui-optioncard__title,
+.gui-list__title,
+.gui-list__sub {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* IconText / ImageText: 宽屏横排, 两列窄格或 layout=vertical 时竖排; 文字完整换行 */
+.gui-icontext {
+  align-items: center;
+  min-width: 0;
+}
+.gui-icontext > div {
+  min-width: 0;
+}
+.gui-icontext--column {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.gui-icontext__title,
+.gui-icontext__sub {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* 表格与标签: 长名称换行完整显示, 不再 nowrap / 省略号截断 */
+.gui-table th {
+  white-space: normal;
+}
+.gui-table th,
+.gui-table td {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.gui-tags .gui-tag {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* 图表通用: 图例/刻度文字可换行, 不被省略号截断 */
+.gui-chart__legend {
+  row-gap: 6px;
+}
+.gui-chart__legend-item {
+  align-items: flex-start;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.4;
+}
+.gui-chart__legend-item .gui-chart__swatch {
+  margin-top: 3px;
+}
+.gui-chart__labels {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.gui-chart__labels > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* 柱状图: 类别标签单独一行、与柱组等宽对齐 */
+.gui-bar__labels {
+  display: flex;
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-faint);
+}
+.gui-bar__labels > span {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* 横向条形图: 标签与数值可换行, 多系列按分段条展示 */
+.gui-hbar__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.gui-hbar__row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.gui-hbar__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.gui-hbar__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.gui-hbar__value {
+  flex: 0 1 auto;
+  max-width: 56%;
+  font-weight: 600;
+  color: var(--text);
+  text-align: right;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.gui-hbar__track {
+  height: 9px;
+  border-radius: 5px;
+  background: var(--bg-sunken);
+  overflow: hidden;
+}
+.gui-hbar__track--multi {
+  display: flex;
+  gap: 2px;
+}
+.gui-hbar__fill {
+  height: 100%;
+  border-radius: 5px;
+}
+.gui-hbar__seg {
+  height: 100%;
+  min-width: 1px;
+  border-radius: 5px;
+}
+
+/* 环形图: 环左图例右 (inline / split), 容器过窄时图例移到下方 (below) */
+.gui-pie {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.gui-pie--below {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+.gui-pie__ring {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+.gui-pie--below .gui-pie__ring {
+  width: 100%;
+}
+.gui-pie__legend {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.gui-pie--below .gui-pie__legend {
+  width: 100%;
+  flex: none;
+  gap: 6px;
+}
+.gui-pie__legend-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  min-width: 0;
+}
+.gui-pie__swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: none;
+  margin-top: 4px;
+}
+.gui-pie__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.gui-pie__value {
+  flex: 0 1 auto;
+  max-width: 58%;
+  margin-left: auto;
+  color: var(--text-muted);
+  text-align: right;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.4;
+}
+.gui-pie__value--stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+}
+.gui-pie__percent {
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.gui-pie__amount {
+  font-size: 10.5px;
+  color: var(--text-faint);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* 雷达图: 维度名贴着各自顶点摆放 (画布 + 标签绝对定位) */
+.gui-radar__fit {
+  position: relative;
+  max-width: 100%;
+}
+.gui-radar__stage {
+  position: relative;
+  transform-origin: top left;
+}
+.gui-radar__label {
+  position: absolute;
+  font-size: 10.5px;
+  line-height: 13px;
+  color: var(--text-muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}

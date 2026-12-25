@@ -14,9 +14,15 @@ import type {
   GuncatEvent,
   MultimodalConfigDto,
   RendererStage,
+  TransferResultDto,
   WorkspaceBinaryDto,
   WorkspaceEntryDto,
   WorkspaceInfoDto,
+  WorkspaceManagerExportDto,
+  WorkspaceManagerResultDto,
+  WorkspaceManagerSpaceDto,
+  WorkspaceManagerTextDto,
+  WorkspaceManagerUploadDto,
   WorkAnswerRequest,
   WorkRunRequest
 } from '../ipc/contract'
@@ -141,6 +147,44 @@ const api = {
       ipcRenderer.invoke(INVOKE.workspaceSetCommandPermission, conversationId, permission),
     exportZip: (conversationId: string): Promise<{ saved: boolean; path?: string }> =>
       ipcRenderer.invoke(INVOKE.workspaceExportZip, conversationId)
+  },
+
+  /**
+   * 文件管理（8.0）：历史对话工作区浏览 / 预览 / 改名 / 删除 / 新建文件夹 / 上传 / 打包导出 / 分享。
+   * 与 workspace.* 并存，旧调用与旧测试断言不动。
+   */
+  workspaceManager: {
+    list: (): Promise<WorkspaceManagerSpaceDto[]> => ipcRenderer.invoke(INVOKE.workspaceManagerList),
+    listDir: (conversationId: string, path: string): Promise<WorkspaceEntryDto[]> =>
+      ipcRenderer.invoke(INVOKE.workspaceManagerListDir, conversationId, path),
+    read: (conversationId: string, path: string): Promise<WorkspaceManagerTextDto> =>
+      ipcRenderer.invoke(INVOKE.workspaceManagerRead, conversationId, path),
+    readBinary: (conversationId: string, path: string): Promise<WorkspaceBinaryDto> =>
+      ipcRenderer.invoke(INVOKE.workspaceManagerReadBinary, conversationId, path),
+    openFile: (conversationId: string, path: string): Promise<void> =>
+      ipcRenderer.invoke(INVOKE.workspaceManagerOpenFile, conversationId, path),
+    reveal: (conversationId: string, path: string): Promise<void> =>
+      ipcRenderer.invoke(INVOKE.workspaceManagerReveal, conversationId, path),
+    rename: (
+      conversationId: string,
+      path: string,
+      newName: string
+    ): Promise<WorkspaceManagerResultDto> =>
+      ipcRenderer.invoke(INVOKE.workspaceManagerRename, conversationId, path, newName),
+    remove: (conversationId: string, path: string): Promise<WorkspaceManagerResultDto> =>
+      ipcRenderer.invoke(INVOKE.workspaceManagerRemove, conversationId, path),
+    createFolder: (
+      conversationId: string,
+      parentPath: string,
+      name: string
+    ): Promise<WorkspaceManagerResultDto> =>
+      ipcRenderer.invoke(INVOKE.workspaceManagerCreateFolder, conversationId, parentPath, name),
+    upload: (conversationId: string, targetDir: string): Promise<WorkspaceManagerUploadDto> =>
+      ipcRenderer.invoke(INVOKE.workspaceManagerUpload, conversationId, targetDir),
+    exportZip: (conversationId: string, path?: string): Promise<WorkspaceManagerExportDto> =>
+      ipcRenderer.invoke(INVOKE.workspaceManagerExportZip, conversationId, path ?? ''),
+    share: (conversationId: string, path: string): Promise<TransferResultDto> =>
+      ipcRenderer.invoke(INVOKE.workspaceManagerShare, conversationId, path)
   },
 
   app: {

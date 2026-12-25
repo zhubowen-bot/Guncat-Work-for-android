@@ -714,3 +714,66 @@ export function IconDot(props: IconProps) {
     </Svg>
   )
 }
+
+// ===== 设置 8.0 新增页面（更新日志 / AI生成标识 / 合规与许可 / 配置指引） =====
+
+/** 更新日志、配置指引、完整声明：书本 / 文档轮廓 */
+export function IconBook(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M12 6.6C10.4 5.3 8.4 4.6 4.5 4.6v12.8c3.9 0 5.9.7 7.5 2 1.6-1.3 3.6-2 7.5-2V4.6c-3.9 0-5.9.7-7.5 2Z" />
+      <path d="M12 6.6v12.8" />
+    </Svg>
+  )
+}
+
+/** AI生成标识：一大一小两颗星芒 */
+export function IconSparkle(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M11 3.2l1.9 5.3 5.3 1.9-5.3 1.9L11 17.6l-1.9-5.3L3.8 10.4l5.3-1.9L11 3.2Z" />
+      <path d="M18.4 14.6l.9 2.3 2.3.9-2.3.9-.9 2.3-.9-2.3-2.3-.9 2.3-.9.9-2.3Z" />
+    </Svg>
+  )
+}
+
+/** 合规与许可：带勾的盾牌 */
+export function IconShield(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M12 3.2 19 6v5.5c0 4.3-2.8 7.6-7 9.5-4.2-1.9-7-5.2-7-9.5V6l7-2.8Z" />
+      <path d="m9 12 2.1 2.1L15 10.2" />
+    </Svg>
+  )
+}
+
+/** 外链 / 打开平台 */
+export function IconLink(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M10.2 13.8a3.9 3.9 0 0 0 5.5 0l2.9-2.9a3.9 3.9 0 0 0-5.5-5.5l-1.3 1.3" />
+      <path d="M13.8 10.2a3.9 3.9 0 0 0-5.5 0l-2.9 2.9a3.9 3.9 0 0 0 5.5 5.5l1.3-1.3" />
+    </Svg>
+  )
+}
+
+/** 密钥只显示一次 / 只保存在本机 */
+export function IconLock(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="4.8" y="10.6" width="14.4" height="9.6" rx="2.2" />
+      <path d="M8.2 10.6V8a3.8 3.8 0 0 1 7.6 0v2.6" />
+      <path d="M12 14.6v2" />
+    </Svg>
+  )
+}
+
+/** 调用前确认账户可用 / 平台规则提醒 */
+export function IconFlag(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M6 20.6V4.2" />
+      <path d="M6 4.8h11.2l-2.1 3.9 2.1 3.9H6" />
+    </Svg>
+  )
+}

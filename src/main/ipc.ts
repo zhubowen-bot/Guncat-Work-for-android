@@ -18,7 +18,13 @@ import type {
   TransferRequestDto,
   TransferResultDto,
   WorkspaceBinaryDto,
+  WorkspaceEntryDto,
   WorkspaceInfoDto,
+  WorkspaceManagerExportDto,
+  WorkspaceManagerResultDto,
+  WorkspaceManagerSpaceDto,
+  WorkspaceManagerTextDto,
+  WorkspaceManagerUploadDto,
   WorkAnswerRequest,
   WorkRunRequest
 } from '../ipc/contract'
@@ -33,6 +39,9 @@ import { TableOcrService, TableOcrImage } from '@core/service/TableOcrService'
 import { MultimodalConfig } from '@core/model/MultimodalConfig'
 import { UsageService } from '@core/service/UsageService'
 import { sanitizeTableHtml } from './sanitizeHtml'
+import { WorkspaceManagerService } from '@core/service/WorkspaceManagerService'
+import type { WorkspaceSpaceMeta } from '@core/service/WorkspaceManagerService'
+import { appContext } from '@core/platform/kit/AbilityKit'
 
 function send(event: GuncatEvent): void {
   const window = getMainWindow()
@@ -332,38 +341,184 @@ export function registerIpcHandlers(session: SessionManager): void {
    */
   ipcMain.handle(
     INVOKE.fileTransfer,
-    async (_e, request: TransferRequestDto): Promise<TransferResultDto> => {
-      let payload: TransferPayload
-      try {
-        payload = await buildTransferPayload(session, request)
-      } catch (e) {
-        return { status: 'error', message: String(e instanceof Error ? e.message : e) }
+    async (_e, request: TransferRequestDto): Promise<TransferResultDto> =>
+      transferOnDesktop(session, request)
+  )
+
+  // ===== 文件管理（8.0，对齐鸿蒙 WorkspaceManagerPage） =====
+  // 与 workspace.* 并存（旧调用与旧测试断言不动）。所有写操作都落在会话真实工作区目录，
+  // 成功后 emit workspace:changed，让聊天页自动刷新当前工作区列表；历史对话共享同一份文件。
+
+  ipcMain.handle(INVOKE.workspaceManagerList, async (): Promise<WorkspaceManagerSpaceDto[]> => {
+    // 与 conversations:list / 移动宿主同一口径：先确保会话已从磁盘装载（幂等）
+    await session.bootstrap()
+    const ctx = appContext()
+    const summaries = session.listConversations()
+    const metas: WorkspaceSpaceMeta[] = []
+    for (const summary of summaries) {
+      // 空工作区不进主列表（只看根这一层）；先探目录，命中后才取整份会话拿 createdAt
+      if (!WorkspaceManagerService.hasEntries(ctx, summary.id)) {
+        continue
       }
-      if (request.action === 'share') {
-        try {
-          return shareOnDesktop(payload)
-        } catch (e) {
-          return { status: 'error', message: String(e instanceof Error ? e.message : e) }
-        }
-      }
-      const window = getMainWindow()
-      const ext: string = path.extname(payload.name).replace(/^\./, '')
-      const result = await dialog.showSaveDialog(window ?? undefined!, {
-        title: '选择保存位置',
-        defaultPath: payload.name,
-        buttonLabel: '保存',
-        filters: ext === '' ? [] : [{ name: ext.toUpperCase(), extensions: [ext] }]
+      const full = session.getConversation(summary.id)
+      metas.push({
+        conversationId: summary.id,
+        title: full?.title ?? summary.title,
+        agentId: full?.agentId ?? summary.agentId,
+        mode: full?.mode ?? summary.mode,
+        createdAt: full?.createdAt ?? summary.updatedAt,
+        updatedAt: summary.updatedAt
       })
-      if (result.canceled || result.filePath === undefined) {
-        return { status: 'canceled' }
-      }
-      try {
-        fs.writeFileSync(result.filePath, payload.bytes)
-        return { status: 'saved', path: result.filePath }
-      } catch (e) {
-        return { status: 'error', message: String(e instanceof Error ? e.message : e) }
-      }
     }
+    return WorkspaceManagerService.listSpaces(ctx, metas)
+  })
+
+  ipcMain.handle(
+    INVOKE.workspaceManagerListDir,
+    async (_e, conversationId: string, relPath: string): Promise<WorkspaceEntryDto[]> =>
+      WorkspaceManagerService.listDir(appContext(), conversationId, relPath ?? '')
+  )
+
+  ipcMain.handle(
+    INVOKE.workspaceManagerRead,
+    async (_e, conversationId: string, relPath: string): Promise<WorkspaceManagerTextDto> =>
+      WorkspaceManagerService.readText(appContext(), conversationId, relPath)
+  )
+
+  ipcMain.handle(
+    INVOKE.workspaceManagerReadBinary,
+    async (_e, conversationId: string, relPath: string): Promise<WorkspaceBinaryDto> =>
+      WorkspaceManagerService.readBinary(appContext(), conversationId, relPath)
+  )
+
+  ipcMain.handle(INVOKE.workspaceManagerOpenFile, async (_e, conversationId: string, relPath: string) => {
+    const full: string = resolveWorkspaceFile(session, conversationId, relPath)
+    if (!fs.existsSync(full)) {
+      throw new Error('文件不存在或已被删除')
+    }
+    const error: string = await shell.openPath(full)
+    if (error !== '') {
+      throw new Error(`系统未能打开该文件: ${error}`)
+    }
+  })
+
+  ipcMain.handle(INVOKE.workspaceManagerReveal, async (_e, conversationId: string, relPath: string) => {
+    const full: string = resolveWorkspaceFile(session, conversationId, relPath)
+    if (!fs.existsSync(full)) {
+      throw new Error('文件不存在或已被删除')
+    }
+    shell.showItemInFolder(full)
+  })
+
+  ipcMain.handle(
+    INVOKE.workspaceManagerRename,
+    async (_e, conversationId: string, relPath: string, newName: string): Promise<WorkspaceManagerResultDto> => {
+      const error: string = WorkspaceManagerService.renameEntry(appContext(), conversationId, relPath, newName)
+      if (error !== '') {
+        return { ok: false, error }
+      }
+      send({ type: 'workspace:changed', conversationId })
+      return { ok: true }
+    }
+  )
+
+  ipcMain.handle(
+    INVOKE.workspaceManagerRemove,
+    async (_e, conversationId: string, relPath: string): Promise<WorkspaceManagerResultDto> => {
+      const error: string = WorkspaceManagerService.removeEntry(appContext(), conversationId, relPath)
+      if (error !== '') {
+        return { ok: false, error }
+      }
+      send({ type: 'workspace:changed', conversationId })
+      return { ok: true }
+    }
+  )
+
+  ipcMain.handle(
+    INVOKE.workspaceManagerCreateFolder,
+    async (
+      _e,
+      conversationId: string,
+      parentRel: string,
+      name: string
+    ): Promise<WorkspaceManagerResultDto> => {
+      const error: string = WorkspaceManagerService.createFolderEntry(
+        appContext(),
+        conversationId,
+        parentRel ?? '',
+        name
+      )
+      if (error !== '') {
+        return { ok: false, error }
+      }
+      send({ type: 'workspace:changed', conversationId })
+      return { ok: true }
+    }
+  )
+
+  ipcMain.handle(
+    INVOKE.workspaceManagerUpload,
+    async (
+      _e,
+      conversationId: string,
+      targetDir: string
+    ): Promise<WorkspaceManagerUploadDto> => {
+      const window = getMainWindow()
+      const result = await dialog.showOpenDialog(window ?? undefined!, {
+        title: '上传文件到工作区',
+        buttonLabel: '上传',
+        properties: ['openFile', 'multiSelections']
+      })
+      if (result.canceled || result.filePaths.length === 0) {
+        return { names: [], imported: 0, failed: [], canceled: true }
+      }
+      // 根目录上传走现有收件链路（与拖拽 / 工作区面板上传同一条落盘、files:intaken 与
+      // workspace:changed 事件链路）；进入子目录后由 uploadPaths → savePickedFile 直接落到目标目录
+      // （intakePaths 只落根目录）。两条路都重名自动追加序号，与移动端同一口径。
+      const parent: string = targetDir ?? ''
+      const outcome =
+        parent === ''
+          ? await session.intakePaths(conversationId, result.filePaths)
+          : WorkspaceManagerService.uploadPaths(appContext(), conversationId, parent, result.filePaths)
+      if (outcome.imported > 0) {
+        send({ type: 'workspace:changed', conversationId })
+      }
+      return { ...outcome, canceled: false }
+    }
+  )
+
+  ipcMain.handle(
+    INVOKE.workspaceManagerExportZip,
+    async (_e, conversationId: string, relPath: string): Promise<WorkspaceManagerExportDto> => {
+      const rel: string = WorkspaceManagerService.cleanRel(relPath ?? '')
+      const suggestedName: string =
+        rel === ''
+          ? `guncat-workspace-${conversationId}.zip`
+          : (WorkspaceManagerService.baseName(rel) || '文件夹') + '.zip'
+      const result: TransferResultDto = await transferOnDesktop(session, {
+        conversationId,
+        path: rel === '' ? undefined : rel,
+        suggestedName,
+        action: 'save'
+      })
+      const out: WorkspaceManagerExportDto = { saved: result.status === 'saved' }
+      if (result.path !== undefined) {
+        out.path = result.path
+      }
+      if (result.status === 'canceled') {
+        out.canceled = true
+      }
+      if (result.status === 'error') {
+        out.error = result.message ?? '导出失败'
+      }
+      return out
+    }
+  )
+
+  ipcMain.handle(
+    INVOKE.workspaceManagerShare,
+    async (_e, conversationId: string, relPath: string): Promise<TransferResultDto> =>
+      transferOnDesktop(session, { conversationId, path: relPath, action: 'share' })
   )
 
   // ===== 端侧增强 =====
@@ -692,6 +847,46 @@ function safeFileName(name: string, fallback: string): string {
 }
 
 /**
+ * 桌面端统一导出/分享执行：save 先弹保存对话框再写盘；share 走 shareOnDesktop。
+ * fileTransfer 与 workspaceManager.exportZip / share 共用同一条通道。
+ */
+async function transferOnDesktop(
+  session: SessionManager,
+  request: TransferRequestDto
+): Promise<TransferResultDto> {
+  let payload: TransferPayload
+  try {
+    payload = await buildTransferPayload(session, request)
+  } catch (e) {
+    return { status: 'error', message: String(e instanceof Error ? e.message : e) }
+  }
+  if (request.action === 'share') {
+    try {
+      return shareOnDesktop(payload)
+    } catch (e) {
+      return { status: 'error', message: String(e instanceof Error ? e.message : e) }
+    }
+  }
+  const window = getMainWindow()
+  const ext: string = path.extname(payload.name).replace(/^\./, '')
+  const result = await dialog.showSaveDialog(window ?? undefined!, {
+    title: '选择保存位置',
+    defaultPath: payload.name,
+    buttonLabel: '保存',
+    filters: ext === '' ? [] : [{ name: ext.toUpperCase(), extensions: [ext] }]
+  })
+  if (result.canceled || result.filePath === undefined) {
+    return { status: 'canceled' }
+  }
+  try {
+    fs.writeFileSync(result.filePath, payload.bytes)
+    return { status: 'saved', path: result.filePath }
+  } catch (e) {
+    return { status: 'error', message: String(e instanceof Error ? e.message : e) }
+  }
+}
+
+/**
  * 按请求取出要传出去的那份文件。
  * 三选一：messageId（一条回答的 Word）→ path（工作区里的单个文件）→ 都没有（打包整个工作区）。
  */
@@ -713,24 +908,42 @@ async function buildTransferPayload(
       bytes
     }
   }
-  const relPath: string = (request.path ?? '').replace(/\\/g, '/')
+  const relPath: string = (request.path ?? '').replace(/\\/g, '/').replace(/^\/+/, '')
   if (relPath !== '') {
     const full: string = resolveWorkspaceFile(session, conversationId, relPath)
     if (!fs.existsSync(full)) {
-      throw new Error('文件不存在')
+      throw new Error('文件不存在或已被删除')
     }
+    // 目录：打包该目录（子目录名保留在压缩包路径中）；WFS.zipWorkspacePath 就绪时直接委托
     if (fs.statSync(full).isDirectory()) {
-      throw new Error('该路径是目录，请打包导出')
+      const bytes: Uint8Array = WorkspaceManagerService.zipWorkspacePath(
+        appContext(),
+        conversationId,
+        relPath
+      )
+      const fallback: string = (path.basename(full) || '文件夹') + '.zip'
+      const name: string = safeFileName(request.suggestedName ?? '', fallback)
+      return {
+        name: name.toLowerCase().endsWith('.zip') ? name : `${name}.zip`,
+        mime: 'application/zip',
+        bytes
+      }
     }
+    // 单文件：AIGC 开启且是文本/md/html/svg 时使用带显式标识的临时副本字节（原文件不变）
+    const shareAbs: string = WorkspaceManagerService.makeAigcShareCopy(
+      appContext(),
+      conversationId,
+      relPath
+    )
+    const readAbs: string = shareAbs !== '' ? shareAbs : full
     return {
       name: path.basename(full),
       mime: mimeTypeForFile(full),
-      bytes: new Uint8Array(fs.readFileSync(full))
+      bytes: new Uint8Array(fs.readFileSync(readAbs))
     }
   }
-  const { WorkFileService } = await import('@core/service/WorkFileService')
-  const { appContext } = await import('@core/platform/kit/AbilityKit')
-  const bytes: Uint8Array = WorkFileService.zipWorkspace(appContext(), conversationId)
+  // 整个工作区：zipWorkspacePath('') → WFS.zipWorkspace（AIGC 开启时带标识副本与说明文件）
+  const bytes: Uint8Array = WorkspaceManagerService.zipWorkspacePath(appContext(), conversationId, '')
   const fallback = `guncat-workspace-${conversationId}.zip`
   const name: string = safeFileName(request.suggestedName ?? '', fallback)
   return {

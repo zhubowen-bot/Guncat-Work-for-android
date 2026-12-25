@@ -12,6 +12,7 @@ import { runShell } from './shell'
 import { WorkspaceMirror, mirrorRootFor, translateNativePaths } from './mirror'
 import { parseJson, readShellInfo, shellBridge } from '../native/shellBridge'
 import type { ShellInfo } from '../native/shellBridge'
+import { AigcMark } from '@core/common/AigcMark'
 
 const ENV_ALLOWLIST: string[] = ['HOME', 'PWD', 'LANG', 'TMPDIR']
 const ENV_FORCED: Record<string, string> = {
@@ -66,7 +67,8 @@ export function buildCleanEnv(): Record<string, string> {
       env[key.toUpperCase()] = String(process.env[key] ?? '')
     }
   }
-  return { ...env, ...ENV_FORCED }
+  // AI 生成标识总开关: shell 里的 python3 与 guncat_office 读取同一取值; 默认关闭。
+  return { ...env, ...ENV_FORCED, GUNCAT_AIGC_MARK: AigcMark.isEnabled() ? '1' : '0' }
 }
 
 export class ShellOutcome {

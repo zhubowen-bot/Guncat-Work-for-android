@@ -383,6 +383,181 @@ export class GuncatUiParts {
     return GuncatUiParts.build(content, true).textOnly;
   }
 
+  // ===== 一句话总结 =====
+  //
+  // 每份交互界面回答的底部固定展示一条「一句话总结」(对齐鸿蒙 8.0):
+  //   1. 正常: 模型按提示词在 root Card 末尾写 Summary("..."), 渲染层把它从原位移到卡片流
+  //      末尾统一渲染, 不在原位置重复; 有多条时以最后一条为准, 其余不再就地渲染。
+  //   2. 兜底: 模型漏写 Summary 时从正文首段(TextContent / Callout / TextCallout)或标题
+  //      (CardHeader)摘首句, 再退到普通文本(Text / BoldText / InlineHeader / MarkDownRenderer);
+  //      不编造新内容。界面输出被截断时也按同一口径兜底照常显示。
+  static explicitSummary(root: UiElement | null): string {
+    if (root === null) {
+      return '';
+    }
+    return GuncatUiParts.lastSummary(root, 0);
+  }
+
+  private static lastSummary(el: UiElement, depth: number): string {
+    if (depth > 12) {
+      return '';
+    }
+    let found: string = '';
+    if (el.type === 'Summary') {
+      let own: string = UiNode.str(el, 'text', '').trim();
+      if (own !== '') {
+        found = own;
+      }
+    }
+    let keys: string[] = Object.keys(el.props);
+    for (let i: number = 0; i < keys.length; i++) {
+      let v: Object = el.props[keys[i]];
+      let got: string = GuncatUiParts.summaryFromValue(v, depth + 1);
+      if (got !== '') {
+        found = got;
+      }
+    }
+    return found;
+  }
+
+  private static summaryFromValue(v: Object, depth: number): string {
+    if (depth > 12) {
+      return '';
+    }
+    if (v instanceof UiElement) {
+      return GuncatUiParts.lastSummary(v as UiElement, depth);
+    }
+    if (v instanceof Array) {
+      let arr: Object[] = v as Object[];
+      let found: string = '';
+      for (let j: number = 0; j < arr.length; j++) {
+        let got: string = GuncatUiParts.summaryFromValue(arr[j], depth);
+        if (got !== '') {
+          found = got;
+        }
+      }
+      return found;
+    }
+    return '';
+  }
+
+  // 兜底文案: 只在没有显式 Summary 时计算; 有显式 Summary 返回空串(渲染层不重复展示)。
+  static fallbackSummary(root: UiElement | null, plainText: string = ''): string {
+    if (root === null) {
+      let raw: string = plainText.replace(/\s+/g, ' ').trim();
+      return raw === '' ? '' : GuncatUiParts.firstSentence(raw);
+    }
+    if (GuncatUiParts.explicitSummary(root) !== '') {
+      return '';
+    }
+    let prose: string[] = [];
+    GuncatUiParts.collectSummaryText(root, prose, 0, 0);
+    if (prose.length > 0) {
+      return GuncatUiParts.firstSentence(prose[0]);
+    }
+    let titles: string[] = [];
+    GuncatUiParts.collectSummaryText(root, titles, 0, 1);
+    if (titles.length > 0) {
+      return GuncatUiParts.firstSentence(titles[0]);
+    }
+    let plain: string[] = [];
+    GuncatUiParts.collectSummaryText(root, plain, 0, 2);
+    if (plain.length > 0) {
+      return GuncatUiParts.firstSentence(plain[0]);
+    }
+    let outside: string = plainText.replace(/\s+/g, ' ').trim();
+    return outside === '' ? '' : GuncatUiParts.firstSentence(outside);
+  }
+
+  // 按界面顺序收集可当总结的原文: mode 0=正文(TextContent / Callout / TextCallout),
+  // 1=标题(CardHeader), 2=普通文本(Text / BoldText / InlineHeader / MarkDownRenderer)。
+  private static collectSummaryText(el: UiElement, out: string[], depth: number, mode: number): void {
+    if (depth > 12 || out.length > 0) {
+      return;
+    }
+    let type: string = el.type;
+    if (mode === 0) {
+      if (type === 'TextContent') {
+        let text: string = UiNode.str(el, 'text', '').trim();
+        if (text !== '') {
+          out.push(text);
+          return;
+        }
+      } else if (type === 'Callout' || type === 'TextCallout') {
+        let desc: string = UiNode.str(el, 'description', '').trim();
+        if (desc === '') {
+          desc = UiNode.str(el, 'title', '').trim();
+        }
+        if (desc !== '') {
+          out.push(desc);
+          return;
+        }
+      }
+    } else if (mode === 1) {
+      if (type === 'CardHeader') {
+        let title: string = UiNode.str(el, 'title', '').trim();
+        if (title !== '') {
+          out.push(title);
+          return;
+        }
+      }
+    } else {
+      let plain: string = '';
+      if (type === 'Text' || type === 'BoldText') {
+        plain = UiNode.str(el, 'value', '').trim();
+      } else if (type === 'InlineHeader') {
+        plain = UiNode.str(el, 'heading', '').trim();
+        if (plain === '') {
+          plain = UiNode.str(el, 'description', '').trim();
+        }
+      } else if (type === 'MarkDownRenderer') {
+        plain = UiNode.str(el, 'textMarkdown', '').trim();
+      }
+      if (plain !== '') {
+        out.push(plain);
+        return;
+      }
+    }
+    let keys: string[] = Object.keys(el.props);
+    for (let i: number = 0; i < keys.length; i++) {
+      let v: Object = el.props[keys[i]];
+      if (v instanceof UiElement) {
+        GuncatUiParts.collectSummaryText(v as UiElement, out, depth + 1, mode);
+      } else if (v instanceof Array) {
+        let arr: Object[] = v as Object[];
+        for (let j: number = 0; j < arr.length; j++) {
+          if (arr[j] instanceof UiElement) {
+            GuncatUiParts.collectSummaryText(arr[j] as UiElement, out, depth + 1, mode);
+          }
+        }
+      }
+    }
+  }
+
+  // 取首句并压成单行(对齐鸿蒙 GuncatUiView.firstSentence): 去掉行内 Markdown 记号,
+  // 在句末标点处截断, 超长补省略号(只用于兜底; 模型显式写的 Summary 原文完整展示)。
+  private static firstSentence(raw: string): string {
+    let s: string = raw.replace(/\*\*/g, '').replace(/`/g, '').replace(/\s+/g, ' ').trim();
+    if (s === '') {
+      return '';
+    }
+    let end: number = -1;
+    for (let i: number = 0; i < s.length; i++) {
+      let ch: string = s.charAt(i);
+      if (ch === '。' || ch === '！' || ch === '？' || ch === '；' || ch === ';') {
+        end = i;
+        break;
+      }
+    }
+    if (end >= 0) {
+      s = s.substring(0, end + 1);
+    }
+    if (s.length > 56) {
+      s = s.substring(0, 55) + '…';
+    }
+    return s;
+  }
+
   // 可读摘要: 正文文本 + 界面里用户能看到的关键文字(标题/段落/指标/表格)。
   // 用途: 复制为纯文本、导出 Word、生成会话标题 —— 这三处都不该出现程序源码。
   static plainSummary(content: string): string {

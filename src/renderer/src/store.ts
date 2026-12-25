@@ -11,7 +11,6 @@ import {
   agentIdForMode,
   buildAgentList,
   engineIdOfConversation,
-  findNewConversationForAgent,
   isVirtualAgentId,
   modeForAgentId,
   resolveConversationMode
@@ -203,6 +202,8 @@ interface State {
   settingsOpen: boolean
   /** 「用量与成本」独立页面是否打开（入口在设置页与侧栏底部） */
   usageOpen: boolean
+  /** 「文件管理」全屏页是否打开（8.0：侧栏列表入口；与设置/用量同级的独立整页） */
+  fileManagerOpen: boolean
   /**
    * 「个性化指令」编辑页是否打开（设置 → 能力 → 个性化指令的独立全屏二级页）。
    * App 的渲染优先级最高：编辑一条指令不该把设置页关掉，否则保存后回不到列表。
@@ -268,6 +269,11 @@ interface State {
   /** 打开/关闭独立的「用量与成本」页面 */
   openUsage(open: boolean): void
   /**
+   * 打开/关闭「文件管理」全屏页。打开时收起抽屉、避让设置/用量/指令编辑页
+   * （同一时刻只渲染一个整页，与用量页的接管方式一致）。
+   */
+  openFileManager(open: boolean): void
+  /**
    * 打开「个性化指令」编辑页。id 为空串 = 新建；不关闭设置页 ——
    * 编辑页由 App 以更高优先级渲染，关闭后自然回到设置页的个性化指令列表。
    */
@@ -332,14 +338,24 @@ interface State {
 
 function applyEvent(state: State, event: GuncatEvent): Partial<State> {
   switch (event.type) {
-    case 'conversation:created':
+    case 'conversation:created': {
+      // 8.0：后端复用已有空草稿时不会重复广播 created；但若同一会话再次收到 created，
+      // 列表里必须替换而不是再插一条（否则侧栏出现重复会话）。
+      const summary = summaryOf(event.conversation)
+      const exists = state.summaries.some((s) => s.id === event.conversation.id)
       return {
-        summaries: [summaryOf(event.conversation), ...state.summaries],
+        summaries: exists
+          ? state.summaries.map((s) => (s.id === event.conversation.id ? { ...s, ...summary } : s))
+          : [summary, ...state.summaries],
         activeId: event.conversation.id,
         active: event.conversation,
         activeAgentId: engineIdOfConversation(event.conversation),
-        mode: event.conversation.mode as AgentMode
+        mode: resolveConversationMode(
+          engineIdOfConversation(event.conversation),
+          (event.conversation.mode as string) ?? ''
+        )
       }
+    }
 
     case 'conversation:sync':
       // 「重新生成」把末尾若干条消息删掉了：增量事件表达不了删除，用整份会话替换
@@ -510,6 +526,7 @@ export const useStore = create<State>((set, get) => {
     notice: null,
     settingsOpen: false,
     usageOpen: false,
+    fileManagerOpen: false,
     instructionEditorOpen: false,
     instructionEditingId: '',
     workspaceOpen:
@@ -631,27 +648,40 @@ export const useStore = create<State>((set, get) => {
     },
 
     async createConversation() {
-      // 空会话等价于新会话：先把它清掉，避免列表里堆一串没有任何内容的会话
-      // （对齐原版 cleanupEmptyConversation）。工作区里有文件时保留 ——
-      // 删会话只是把 id 从列表里抹掉，用户会看不到那些文件。
-      const current = get().active
-      if (current !== null && current.messages.length === 0 && get().workspace.length === 0) {
-        await window.guncat.conversations.remove(current.id)
-        set({ activeId: null, active: null })
-      }
+      // 8.0「同一模式只保留一条空的新对话」由 SessionManager.createConversation 统一裁决：
+      // 复用已有空草稿 / 回收同模式多余空草稿 / 保护带工作区文件的草稿。渲染层**不再自行删除**
+      // 当前空会话（那会与后端的复用打架），只把返回值当作唯一事实。
       const agentId = get().activeAgentId
       // 形态由智能体推出，**不要**直接读 get().mode —— 两者一旦不同步（见 init 里的说明），
       // 这里就会造出一条 agentId 与 mode 互相矛盾的会话，而且它会一直留在列表里。
       const mode = resolveConversationMode(agentId, get().mode)
       const conv = await window.guncat.conversations.create(agentId, mode)
-      // 新建对话时按智能体重置深度思考（效率/轻简模式关、专家模式开）；
+      // 关键（8.0 兼容）：后端可能复用已有空草稿 —— 返回的 id 不一定是新生成的，而且复用
+      // 分支**不会**广播 conversation:created。因此必须直接以返回的 ConversationDto 为准
+      // 选中并打开它，同时把摘要列表替换/补入（不假定新 id、不依赖事件顺序）。
+      const summary = summaryOf(conv)
+      set((state) => ({
+        summaries: state.summaries.some((s) => s.id === conv.id)
+          ? state.summaries.map((s) => (s.id === conv.id ? { ...s, ...summary } : s))
+          : [summary, ...state.summaries],
+        activeId: conv.id,
+        active: conv,
+        activeAgentId: engineIdOfConversation(conv),
+        mode: resolveConversationMode(engineIdOfConversation(conv), (conv.mode as string) ?? ''),
+        sidebarOpen: false,
+        running: false
+      }))
+      // 新建/复用对话时按智能体重置深度思考（效率/轻简模式关、专家模式开）；
       // Agent Loop 形态则强制为开（此时界面上不显示该开关，档位才是开关）
       await get().applyAgentThinkingDefault()
       if (isLoopMode(get().mode) && !get().thinkingEnabled) {
         await get().setThinking(true)
       }
-      // conversation:created 事件已把状态写好，这里只补工作区
+      // 选中的可能是复用的旧草稿：工作区/统计/产物都要按它的 id 重新读取
+      // （对齐 selectConversation 的联动；事件不一定再广播，不能只等事件）。
       await get().loadWorkspace()
+      await get().loadStats()
+      await get().loadArtifacts()
       return conv
     },
 
@@ -678,14 +708,10 @@ export const useStore = create<State>((set, get) => {
       if (options?.newConversation === true) {
         // 模式胶囊 / 侧栏底部的形态切换：目标是「该形态的新建对话」，
         // **不能**因为该引擎有历史会话就跳到最新那条（用户报障点）。
-        // 但目标形态若已经有一条空会话，直接复用它 —— 否则每切一次模式
-        // 就会在侧栏多堆一条没有任何内容的「新建对话」。
-        const reusable = findNewConversationForAgent(get().summaries, agentId)
-        if (reusable !== undefined) {
-          await get().selectConversation(reusable.id)
-        } else {
-          await get().createConversation()
-        }
+        // 8.0：同一模式只保留一条空的新对话 —— 是否复用/回收由 SessionManager.createConversation
+        // 统一裁决（它才知道哪些空草稿带工作区文件、哪些可复用），这里不再用本地摘要猜；
+        // createConversation 会以返回的 DTO 为准选中（可能是复用的已有空草稿）。
+        await get().createConversation()
       } else {
         // 侧栏引擎列表：保留原行为 —— 打开该引擎的最新会话；没有才新建。
         const summaries = get().summaries
@@ -819,18 +845,38 @@ export const useStore = create<State>((set, get) => {
     },
 
     openSettings(open) {
-      // 打开设置时收起用量页，避免两个整页同时处于打开状态。
+      // 打开设置时收起用量页 / 文件管理页，避免多个整页同时处于打开状态。
       // 退出设置时顺带收掉个性化指令编辑页 —— 留着它下次进设置会先看到一张残留的编辑页。
       set(
         open
-          ? { settingsOpen: true, usageOpen: false }
+          ? { settingsOpen: true, usageOpen: false, fileManagerOpen: false }
           : { settingsOpen: false, instructionEditorOpen: false, instructionEditingId: '' }
       )
     },
 
     openUsage(open) {
       // 手机端从侧栏进入时先把抽屉收掉，避免页面下方还压着一层遮罩
-      set({ usageOpen: open, sidebarOpen: open ? false : get().sidebarOpen })
+      set((state) => ({
+        usageOpen: open,
+        fileManagerOpen: open ? false : state.fileManagerOpen,
+        sidebarOpen: open ? false : state.sidebarOpen
+      }))
+    },
+
+    openFileManager(open) {
+      // 从侧栏（宽屏列表 / 窄屏抽屉）进入：收起抽屉；整页互斥，关掉设置/用量/指令编辑页
+      if (open) {
+        set({
+          fileManagerOpen: true,
+          settingsOpen: false,
+          usageOpen: false,
+          instructionEditorOpen: false,
+          instructionEditingId: '',
+          sidebarOpen: false
+        })
+        return
+      }
+      set({ fileManagerOpen: false })
     },
 
     openInstructionEditor(id) {
@@ -840,6 +886,7 @@ export const useStore = create<State>((set, get) => {
         instructionEditorOpen: true,
         instructionEditingId: id.trim(),
         usageOpen: false,
+        fileManagerOpen: false,
         sidebarOpen: false
       })
     },

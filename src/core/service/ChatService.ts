@@ -19,6 +19,8 @@ import { ToolCallAccumulator, collectCompletionsToolDelta, collectResponsesToolI
 import { LOCAL_SEARCH_TOOL_NAME, LOCAL_SEARCH_TOOL_DESC_CHAT, LOCAL_SEARCH_TOOL_DESC_CHAT_FALLBACK,
   LOCAL_SEARCH_QUERY_PROP_DESC } from './LocalWebSearch';
 import { HarnessTools } from './HarnessTools';
+import { FileUploadService } from './FileUploadService';
+import { dataUrlToArrayBuffer, isHttpUrl } from '../common/Utils';
 import { connectTimeoutForBody, describeTransportError } from '../common/HttpTimeouts';
 import { normalizeUsageTokens, supportsStreamUsage } from '../common/UsageProtocol';
 import { UsageRequestMeter, UsageService } from './UsageService';
@@ -158,7 +160,7 @@ export function buildChatCompletionsBody(config: ApiConfig, agent: Agent | null,
       }
       for (let j: number = 0; j < m.attachments.length; j++) {
         let attachment: Attachment = m.attachments[j];
-        if (attachment.parsedText !== '' || attachment.dataUrl === '') {
+        if (attachment.parsedText !== '' || (attachment.dataUrl === '' && attachment.fileId === '')) {
           continue;
         }
         if (attachment.type === 'image') {
@@ -341,7 +343,7 @@ function buildResponsesBody(config: ApiConfig, agent: Agent | null,
       contentParts.push({ type: 'input_text', text: m.content });
       for (let j: number = 0; j < m.attachments.length; j++) {
         let attachment: Attachment = m.attachments[j];
-        if (attachment.parsedText !== '' || attachment.dataUrl === '') {
+        if (attachment.parsedText !== '' || (attachment.dataUrl === '' && attachment.fileId === '')) {
           continue;
         }
         if (attachment.type === 'image') {
@@ -529,7 +531,7 @@ export function buildAnthropicBody(config: ApiConfig, agent: Agent | null,
       }
       for (let j: number = 0; j < m.attachments.length; j++) {
         let attachment: Attachment = m.attachments[j];
-        if (attachment.parsedText !== '' || attachment.dataUrl === '') {
+        if (attachment.parsedText !== '' || (attachment.dataUrl === '' && attachment.fileId === '')) {
           continue;
         }
         if (attachment.type === 'image') {
@@ -1165,6 +1167,46 @@ export function deriveStreamStats(usage: Record<string, Object> | null,
 export class ChatService {
   private static activeRequest: http.HttpRequest | null = null;
 
+  // 图片附件请求前准备: DeepSeek 官方端点优先把历史里仍只有 dataUrl 的图片补传 Files API;
+  // 已上传(fileId)、公网 URL、已尝试失败过的不再重复上传; 失败/非 DeepSeek 保持 base64 内联。
+  // Android 聊天模式目前整份 history 都会下发(没有窗口裁剪), 因此这里处理全部历史消息;
+  // 旧会话升级后首次请求会一次性批量迁移全部活跃旧图, 之后 fileId 与 fileUploadTried
+  // 都会落盘, 不再改写历史前缀; 失败过的固定走 base64, 不会重启后延迟再变一次。
+  private static async prepareHistoryImages(config: ApiConfig, history: Message[]): Promise<void> {
+    if (!LLMProtocol.supportsFilesApi(config.baseUrl)) {
+      return;
+    }
+    for (let i: number = 0; i < history.length; i++) {
+      let m: Message = history[i];
+      if (m.role !== 'user') {
+        continue;
+      }
+      for (let j: number = 0; j < m.attachments.length; j++) {
+        let att: Attachment = m.attachments[j];
+        if (att.type !== 'image' || att.parsedText !== '' || att.fileId !== '' ||
+          att.fileUploadTried || att.dataUrl === '' || isHttpUrl(att.dataUrl)) {
+          continue;
+        }
+        let raw: ArrayBuffer | null = dataUrlToArrayBuffer(att.dataUrl);
+        if (raw === null) {
+          continue;
+        }
+        att.fileUploadTried = true;
+        try {
+          let comma: number = att.dataUrl.indexOf(';base64,');
+          let mime: string = comma > 0 ? att.dataUrl.substring(5, comma) : 'image/jpeg';
+          let name: string = att.name !== '' ? att.name : 'image';
+          let id: string = await FileUploadService.uploadFile(config, name, mime, raw);
+          if (id !== '') {
+            att.fileId = id;
+          }
+        } catch (e) {
+          // 上传失败保留 dataUrl, 构建请求体时继续走 base64 内联兜底
+        }
+      }
+    }
+  }
+
   static async streamChat(
     config: ApiConfig,
     agent: Agent | null,
@@ -1177,6 +1219,8 @@ export class ChatService {
   ): Promise<ChatStreamResult> {
     let protocol: string = getProtocol(config.provider);
     let url: string = resolveEndpointUrl(config, protocol);
+    // 图片附件优先上传 Files API(或 URL 直传), 失败才 base64 内联; 必须在构造请求体前完成
+    await ChatService.prepareHistoryImages(config, history);
     // 请求级记账器：startedAt 取请求开始时间（峰谷/计费日期都以它为准）。
     // 只创建一个轻量对象，不碰磁盘，也不影响流式解析。
     let usageMeter: UsageRequestMeter = UsageService.beginRequest(config, protocol);
@@ -1359,17 +1403,17 @@ export class ChatService {
           headers[key] = authHeaders[key];
         }
         if (protocol === 'anthropic') {
-          let needsAnthropicBeta: boolean = false;
-          for (let hi: number = 0; hi < history.length; hi++) {
+          // DeepSeek 官方端点从会话第一条请求起就固定携带 beta 头: 避免纯文本轮 -> 首次带图轮
+          // 在请求头层面从无到有变化, 影响服务端按完整请求维度做的前缀缓存。
+          // 其他端点仍只在历史确实引用 file_id 时才带。
+          let needsAnthropicBeta: boolean = LLMProtocol.supportsFilesApi(config.baseUrl);
+          for (let hi: number = 0; hi < history.length && !needsAnthropicBeta; hi++) {
             let hm: Message = history[hi];
             for (let hj: number = 0; hj < hm.attachments.length; hj++) {
               if (hm.attachments[hj].fileId !== '') {
                 needsAnthropicBeta = true;
                 break;
               }
-            }
-            if (needsAnthropicBeta) {
-              break;
             }
           }
           headers['Accept'] = 'text/event-stream';

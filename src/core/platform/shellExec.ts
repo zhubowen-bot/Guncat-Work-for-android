@@ -6,7 +6,10 @@
 // 安全策略（危险判定、审批、权限档位）全部留在 service 层 —— 策略可以脱离真实进程做断言，
 // 进程细节也不会渗进端口代码。
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
+import path from 'node:path'
 import process from 'node:process'
+import { AigcMark } from '../common/AigcMark'
+import { resourcesDir } from './appPaths'
 
 /**
  * 传给子进程的环境变量白名单。
@@ -19,7 +22,7 @@ const ENV_ALLOWLIST: string[] = [
   'PATH', 'HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH',
   'SYSTEMROOT', 'SYSTEMDRIVE', 'WINDIR', 'COMSPEC', 'PATHEXT', 'TEMP', 'TMP', 'TMPDIR',
   'LANG', 'LC_ALL', 'TZ', 'SHELL', 'PWD', 'USER', 'USERNAME',
-  'PROGRAMFILES', 'PROGRAMDATA', 'LOCALAPPDATA', 'APPDATA', 'NODE_PATH'
+  'PROGRAMFILES', 'PROGRAMDATA', 'LOCALAPPDATA', 'APPDATA', 'NODE_PATH', 'PYTHONPATH'
 ]
 
 /** 强制设定的变量：让常见解释器输出 UTF-8，并把工具的交互式提问关掉（子进程没有 TTY） */
@@ -53,6 +56,16 @@ export function buildCleanEnv(): Record<string, string> {
   }
   for (const key of Object.keys(ENV_FORCED)) {
     env[key] = ENV_FORCED[key]
+  }
+  // AI 生成标识总开关: shell 里的 python3 与随包 guncat_office 读取同一取值; 默认关闭。
+  env.GUNCAT_AIGC_MARK = AigcMark.isEnabled() ? '1' : '0'
+  // 随包 guncat_office 在 <resourcesDir>/python; 放到 PYTHONPATH 最前, 同时保留白名单透传的原有值。
+  try {
+    const bundledPython: string = path.join(resourcesDir(), 'python')
+    const inherited: string = env.PYTHONPATH ?? ''
+    env.PYTHONPATH = inherited === '' ? bundledPython : bundledPython + path.delimiter + inherited
+  } catch {
+    // 路径中枢尚未初始化(如纯判定测试): 只注入开关, 不影响其它环境变量
   }
   return env
 }

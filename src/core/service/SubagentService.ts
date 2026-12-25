@@ -14,6 +14,7 @@ import { AbortSignal } from '../common/Types';
 import { Constants } from '../common/Constants';
 import { ToolRegistry } from '../common/ToolRegistry';
 import { SubagentIsolation } from '../common/SubagentIsolation';
+import { SkillRuntime } from '../common/SkillRuntime';
 
 export class SubagentService {
   // 工具执行器(由宿主 ChatViewModel 注入的 .ets 实现, 规避 TS→ArkTS 导入限制);
@@ -141,7 +142,13 @@ export class SubagentService {
   private static excludedTools(): string[] {
     return ['subagent', 'ask_user_question',
       'schedule_create', 'schedule_delete', 'schedule_list',
-      'goal_create', 'goal_update', 'todo_write'];
+      'goal_create', 'goal_update', 'todo_write', 'select_artifacts',
+      // Android 没有上游的 shell/run_python 工具, 对应能力是 run_command(内置 bash/python3):
+      // 它能读写整个会话工作区, 子代理的产出目录隔离约束不住它, 与上游排除 shell 同一口径;
+      // 后台任务工具(管理的是 run_command 的输出)一并排除。
+      'run_command', 'job_list', 'job_output', 'job_kill',
+      // 子代理没有 shell/run_command，释放技能脚本无意义且会写到主工作区根，直接不提供
+      'extract_skill_assets'];
   }
 
   private static filteredToolDefs(): Record<string, Object>[] {
@@ -239,11 +246,17 @@ export class SubagentService {
           calls[i].schemaError = exec.schemaError;
           calls[i].result = SubagentService.capResult(context, convId, exec.output,
             calls[i].name, execStart);
-          if (exec.imageDataUrl !== '') {
+          if (exec.imageDataUrl !== '' || exec.imageBytes !== null ||
+            exec.imageUrl !== '' || exec.imageFileId !== '') {
             let attachment: ToolImageAttachment = new ToolImageAttachment();
             attachment.toolName = calls[i].name;
             attachment.argsJson = calls[i].argsJson;
             attachment.imageDataUrl = exec.imageDataUrl;
+            attachment.imageBytes = exec.imageBytes;
+            attachment.imageMime = exec.imageMime;
+            attachment.imageName = exec.imageName;
+            attachment.imageUrl = exec.imageUrl;
+            attachment.imageFileId = exec.imageFileId;
             attachment.note = exec.output;
             imageAttachments.push(attachment);
           }
@@ -303,7 +316,8 @@ export class SubagentService {
   // 工具结果截断 + 溢出暂存(与主循环 applyToolResult 同策略, 简化为独立实现)
   private static capResult(context: common.UIAbilityContext, convId: string,
     output: string, toolName: string, execStart: number): string {
-    if (output.length <= Constants.WORK_RESULT_MAX_CHARS) {
+    let limit: number = SkillRuntime.resultLimit(toolName);
+    if (output.length <= limit) {
       return output;
     }
     let root: string = WorkFileService.workspaceRoot(context, convId);

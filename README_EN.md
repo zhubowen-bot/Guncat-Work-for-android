@@ -11,7 +11,9 @@
 ![targetSdk](https://img.shields.io/badge/targetSdk-28-blue)
 ![React](https://img.shields.io/badge/React-19-blue)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue)
-![version](https://img.shields.io/badge/version-7.3.0-blue)
+![version](https://img.shields.io/badge/version-8.0.0-blue)
+![tools](https://img.shields.io/badge/tools-51-informational)
+![skills](https://img.shields.io/badge/skills-47-informational)
 [![license](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
 | Chat | Session drawer | Workspace |
@@ -65,7 +67,7 @@ This is not a WebView wrapper around the Electron UI. Android has no Node main p
 
 ## Install
 
-1. Install `release/Guncat-Work-7.3.0-android.apk` (Android 10+; allow unknown sources).
+1. Install `release/Guncat-Work-8.0.0-android.apk` (Android 10+; allow unknown sources).
 2. Open **Settings → Provider**, fill Base URL, API Key and model, then save.
    Supported: OpenAI Completions, OpenAI Responses, Anthropic Messages (all with image input).
 3. Use the chat. In work/interactive modes, files enter through **Workspace → Upload**; in chat
@@ -141,7 +143,17 @@ never mirrored. Oversized files are reported explicitly instead of silently skip
 | Capability | Android |
 | --- | --- |
 | Streaming chat, reasoning, web search | ✅ |
-| Work-mode agent loop, 45 tools, skills | ✅ (command tools use the built-in Linux terminal) |
+| Work-mode agent loop, 51 tools, 47 skills | ✅ (command tools use the built-in Linux terminal; Skills v2 + bundled `guncat_office` Office Studio) |
+| Skills v2 | ✅ flat `resources/skills`; on-demand `list_skills` / `load_skill`, `extract_skill_assets` materializes scripts/templates into `.skills/`; skill text carries an Android tool mapping (`run_python` / `shell` → `run_command` + `python3`) |
+| Office Studio (PPT / Word / Excel engine) | ✅ bundled `guncat_office` installed into the built-in Python; native animation/Morph, publication-grade Word/Excel, previews and QA; legacy `write_*` kept for compatibility |
+| Image input: Files API + URL passthrough | ✅ DeepSeek official endpoints prefer `file_id`; legacy history images migrate once and persist; `view_image` accepts `url`; failures/other providers fall back to Base64; all three protocols |
+| Work-mode artifact selection | ✅ `select_artifacts` lets the model pick the final deliverables shown in the artifact card; no mandatory Mermaid map or self-check report |
+| Interactive one-sentence summary | ✅ `Summary` card pinned at the bottom (falls back to first sentence/title when omitted); functional chart/card layout fixes; original Android visual language preserved |
+| AI-generated content marking (off by default) | ✅ Settings → System: opt-in only; explicit badges/copy/Word/PPT/Excel/SVG/PNG/ZIP marks + implicit metadata; Python outputs follow the same switch; Compliance & Licenses page |
+| Release notes / setup guide / compliance | ✅ Settings → System: in-app release notes (all Android releases, fixed newest→oldest order); DeepSeek setup guide from model config (five steps, screenshots, platform link) |
+| File manager | ✅ Sidebar entry: workspaces of past conversations (all/work/interactive/chat filter, sorting), directory browsing, 128KB text/image previews, export/share, rename/delete/upload/new folder |
+| Session management | ✅ One empty draft per mode; stale empty drafts recycled on startup (drafts with files are kept) |
+| Concurrent read-only shell / retained user requirements / auto project instructions | ✅ Up to 4 parallel read-only tools incl. read-only `run_command`; summary overflow retries drop oldest history; compaction retains raw user messages (16k/6k); root `AGENTS.md` auto-loaded (96KB/24k caps) |
 | Interactive UI rendering | ✅ |
 | Interactive-mode capability scheduling (9 prompt tiers) | ✅ Lite / Efficiency / Expert / Classic / Paper / Legal / Research / Sift / LLM Eval; interactive mode only, applied from the next task |
 | Personalized instructions (long-lived preferences auto-appended to system prompts) | ✅ Settings → Capability → Personalized instructions; scopes: interactive mode / work mode / each chat engine; Markdown preview toggle; wrapped in `personal-instruction` tags at the end of the system prompt (prefix unchanged) |

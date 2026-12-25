@@ -239,8 +239,10 @@ async function main(): Promise<void> {
   check('技能目录文本非空', skillText.length > 0, `${skillText.length} 字`)
   const skills = ToolRegistry.skillList()
   check('技能已同步进工具注册中心', skills.length > 0, `${skills.length} 项`)
-  const loaded = await WorkSkillService.load(ctx, 'data', 'SKILL.md')
-  check('可按需加载技能正文', loaded.length > 100, `data/SKILL.md ${loaded.length} 字`)
+  check('技能目录按 Skills v2 平铺到 47 个', skills.length === 47, `${skills.length} 项`)
+  const loaded = await WorkSkillService.load(ctx, 'gongwen', 'SKILL.md')
+  check('可按需加载技能正文', loaded.length > 100, `gongwen/SKILL.md ${loaded.length} 字`)
+  check('技能正文带 Android 工具映射说明', loaded.includes('run_command') && loaded.includes('Android 工具映射'))
 
   // ===== 5. 沙箱工作区文件操作 =====
   section('5. 沙箱工作区')
@@ -825,19 +827,36 @@ async function main(): Promise<void> {
   section('16. 技能系统工具（list_skills / load_skill）')
   const listSkills = await callTool('list_skills', {})
   check('list_skills 成功', listSkills.ok, listSkills.output.slice(0, 100))
-  check('技能清单含主 Skill', listSkills.output.includes('ppt') && listSkills.output.includes('docx'))
-  check('技能清单含数据管道技能', listSkills.output.includes('data'))
+  check('技能清单含 Office / 公文 / 数据分析技能', listSkills.output.includes('ppt') && listSkills.output.includes('docx') && listSkills.output.includes('gongwen') && listSkills.output.includes('data-analysis'))
+  check('技能清单不再含已删除的旧 data 路由', !listSkills.output.includes('主 Skill') && !listSkills.output.includes('data（'))
 
   const loadPpt = await callTool('load_skill', { name: 'ppt' })
   check('load_skill(ppt) 成功', loadPpt.ok, loadPpt.output.slice(0, 100))
   check('技能正文已加载', loadPpt.output.length > 2000, `${loadPpt.output.length} 字`)
 
   // 参考文件：主 Skill 的 reference/ 子目录（docx 技能带 6 篇参考文档）
-  const loadBranch = await callTool('load_skill', { name: 'docx', file: 'reference/doc-dsl.md' })
-  check('可按路径加载技能参考文档', loadBranch.ok, loadBranch.output.slice(0, 90))
+  const loadBranch = await callTool('load_skill', { name: 'docx', file: 'reference/studio-api.md' })
+  check('可按路径加载技能参考文档', loadBranch.ok && loadBranch.output.includes('guncat_office'), loadBranch.output.slice(0, 90))
+  check('参考文档不再重复贴工具映射说明', !loadBranch.output.includes('Android 工具映射'))
 
-  const loadBadFile = await callTool('load_skill', { name: 'data', file: 'reference/recipes.md' })
+  const loadBadFile = await callTool('load_skill', { name: 'docx', file: 'reference/no-such.md' })
   check('缺失的参考文件给出可用清单', !loadBadFile.ok && loadBadFile.output.includes('SKILL.md'), loadBadFile.output.slice(0, 70))
+
+  // Skills v2: extract_skill_assets 释放随包脚本/模板, 之后 shell/run_python(本平台 run_command) 才能运行
+  const extractRes = await callTool('extract_skill_assets', { name: 'gongwen' })
+  check('extract_skill_assets 释放技能资源', extractRes.ok && fs.existsSync(path.join(wsRoot, '.skills/gongwen/scripts')), extractRes.output.slice(0, 120))
+  const extractGuide = await callTool('extract_skill_assets', { name: 'academic-writing' })
+  check('纯指导型技能提示无需释放', extractGuide.ok && extractGuide.output.includes('纯指导型'), extractGuide.output.slice(0, 80))
+
+  // 工作模式产物选择: 只展示模型显式选定的真实文件
+  await callTool('write_file', { path: 'out/deliver-a.md', content: '# A' })
+  await callTool('write_file', { path: 'out/draft-b.md', content: '# B' })
+  const selectOk = await callTool('select_artifacts', { paths: JSON.stringify(['out/deliver-a.md']) })
+  check('select_artifacts 选定真实文件', selectOk.ok && selectOk.meta.includes('out/deliver-a.md') && !selectOk.meta.includes('out/draft-b.md'), selectOk.output.slice(0, 100))
+  const selectMissing = await callTool('select_artifacts', { paths: JSON.stringify(['out/no-such-file.md']) })
+  check('select_artifacts 拒绝不存在的路径并提示修正', !selectMissing.ok && selectMissing.output.includes('不存在') && selectMissing.output.includes('out/no-such-file.md'), selectMissing.output.slice(0, 100))
+  const selectEmpty = await callTool('select_artifacts', { paths: [] })
+  check('select_artifacts 传空数组表示没有产物', selectEmpty.ok && selectEmpty.meta.includes('[]'), selectEmpty.output.slice(0, 80))
 
   const loadMissing = await callTool('load_skill', { name: 'no-such-skill' })
   check('不存在的技能给出明确错误', !loadMissing.ok, loadMissing.output.slice(0, 80))
@@ -967,10 +986,15 @@ async function main(): Promise<void> {
   const viewValid = await callTool('view_image', { path: 'art/badge_preview.png' })
   check('view_image 对真实 PNG 成功', viewValid.ok, viewValid.output.slice(0, 160))
   check(
-    'view_image 返回了真实图片 dataUrl（而不是只有成功文案）',
-    viewValid.imageDataUrl.startsWith('data:image/png;base64,') && viewValid.imageDataUrl.length > 1000,
-    `${viewValid.imageDataUrl.length} 字符`
+    'view_image 返回了真实图片原始字节（而不是只有成功文案；8.0 起由循环上传 Files API 或回退 base64）',
+    viewValid.imageBytes instanceof ArrayBuffer && viewValid.imageBytes.byteLength > 1000 &&
+      viewValid.imageMime === 'image/png' && viewValid.imageDataUrl === '',
+    `${viewValid.imageBytes === null ? 0 : viewValid.imageBytes.byteLength} 字节 ${viewValid.imageMime}`
   )
+  const viewUrl = await callTool('view_image', { url: 'https://example.com/photo.png' })
+  check('view_image 支持公网 URL 直传（不下载）', viewUrl.ok && viewUrl.imageUrl === 'https://example.com/photo.png' && viewUrl.imageBytes === null, viewUrl.output.slice(0, 100))
+  const viewBadUrl = await callTool('view_image', { url: 'ftp://example.com/a.png' })
+  check('view_image 拒绝非 http(s) URL', !viewBadUrl.ok, viewBadUrl.output.slice(0, 80))
   check(
     '成功文案包含真实尺寸（来自解码结果）',
     viewValid.output.includes('512×256'),
@@ -981,7 +1005,7 @@ async function main(): Promise<void> {
   fs.writeFileSync(path.join(wsRoot, 'art/fake_image.png'), 'this is plain text, not a png\n', 'utf8')
   const viewFake = await callTool('view_image', { path: 'art/fake_image.png' })
   check('view_image 拒绝纯文本伪装的 .png', !viewFake.ok, viewFake.output.slice(0, 160))
-  check('伪装文件不会返回 dataUrl', viewFake.imageDataUrl === '')
+  check('伪装文件不会返回图片字节或 dataUrl', viewFake.imageDataUrl === '' && viewFake.imageBytes === null)
   check(
     '伪装文件报错说明原因（不是静默成功）',
     viewFake.output.includes('不是有效的图片'),
@@ -1007,14 +1031,18 @@ async function main(): Promise<void> {
   const attachment: ToolImageAttachment = new ToolImageAttachment()
   attachment.toolName = 'view_image'
   attachment.argsJson = '{"path":"art/badge_preview.png"}'
-  attachment.imageDataUrl = viewValid.imageDataUrl
+  attachment.imageBytes = viewValid.imageBytes
+  attachment.imageMime = viewValid.imageMime
+  attachment.imageName = viewValid.imageName
   attachment.note = viewValid.output
   const injected = AgentLoopService.appendToolImageMessages(injectionMessages, [attachment])
   check('循环把工具图片追加为一条 user 消息', injected === 1 && injectionMessages.length === 3)
   check(
-    '注入消息带图片 dataUrl 且说明里保留真实路径',
+    '注入消息带图片原始字节且说明里保留真实路径',
     injectionMessages[2].role === 'user' &&
-      injectionMessages[2].imageDataUrl === viewValid.imageDataUrl &&
+      injectionMessages[2].imageBytes === viewValid.imageBytes &&
+      injectionMessages[2].imageMime === 'image/png' &&
+      injectionMessages[2].hasImage() &&
       injectionMessages[2].content.includes('art/badge_preview.png'),
     injectionMessages[2].content.slice(0, 100)
   )

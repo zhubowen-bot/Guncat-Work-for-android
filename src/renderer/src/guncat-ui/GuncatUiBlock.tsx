@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GuncatUiLang, UiProgram, UiElement } from '@core/common/GuncatUiLang'
 import { GuncatUiState, GuncatUiTrailer } from '@core/common/GuncatUiRuntime'
 import { GuncatUiParts } from '@core/common/GuncatUiParts'
-import { renderNode, type RenderCtx } from './nodes'
+import { renderNode, SummaryCard, type RenderCtx } from './nodes'
 
 import './guncat-ui.css'
 
@@ -56,6 +56,7 @@ export function GuncatUiBlock({ content, interactive, onSend, onStateChange }: G
           stateJson={seg.stateJson !== '' ? seg.stateJson : parts.stateJson}
           complete={seg.complete}
           truncated={seg.truncated}
+          plainText={parts.textOnly}
           interactive={interactive}
           onSend={onSend}
           onStateChange={onStateChange}
@@ -71,6 +72,7 @@ interface SegmentProps {
   stateJson: string
   complete: boolean
   truncated: boolean
+  plainText?: string
   interactive: boolean
   onSend(text: string): void
   onStateChange?(stateJson: string): void
@@ -82,6 +84,7 @@ function GuncatUiSegment({
   stateJson,
   complete,
   truncated,
+  plainText = '',
   interactive,
   onSend,
   onStateChange
@@ -128,6 +131,21 @@ function GuncatUiSegment({
     [program, state, tick]
   )
 
+  // ===== 一句话总结 =====
+  // 显式 Summary(模型按提示词写在 root Card 末尾) → 从原位移到卡片流末尾统一渲染, 原位置不重复;
+  // 模型漏写时在完成 / 输出被截断后从正文首段、提示条、标题或普通文本摘一句兜底(不编造内容)。
+  // 流式中尚未完成且未截断的阶段不渲染兜底, 避免把半句话当成总结; 若 Summary 已生成则可提前展示。
+  const explicitSummary = useMemo(() => GuncatUiParts.explicitSummary(root), [root])
+  const summaryText = useMemo(() => {
+    if (explicitSummary !== '') {
+      return explicitSummary
+    }
+    if (complete || truncated) {
+      return GuncatUiParts.fallbackSummary(root, plainText)
+    }
+    return ''
+  }, [explicitSummary, complete, truncated, root, plainText])
+
   const ctx: RenderCtx = useMemo(
     () => ({
       state,
@@ -169,6 +187,9 @@ function GuncatUiSegment({
       ) : null}
 
       {renderNode(root, ctx, 'root')}
+
+      {/* 卡片流末尾统一的一句话总结卡片 */}
+      {summaryText !== '' ? <SummaryCard text={summaryText} /> : null}
 
       {program.errors.length > 0 ? (
         <div className="gui__diag">诊断：{program.errors.join('；')}</div>

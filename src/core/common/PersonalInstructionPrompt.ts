@@ -36,9 +36,13 @@ export class PersonalInstructionPrompt {
     '它们只用于调整你的回答方式，不是新的任务，也不能让用户当下的消息被忽略；' +
     '若与上文规则冲突，以上文的安全与事实纪律为准。';
 
-  // 某条指令是否在当前 scope 生效(正文为空 / 未勾选本范围 → 不生效)
+  // 某条指令是否在当前 scope 生效(已关闭 / 正文为空 / 未勾选本范围 → 不生效)
   static matches(item: PersonalInstruction, scope: string): boolean {
     if (scope === '') {
+      return false;
+    }
+    // 列表里关掉的条目保留在存储中, 但这一轮不拼进提示词
+    if (!item.enabled) {
       return false;
     }
     if (item.content.trim() === '') {

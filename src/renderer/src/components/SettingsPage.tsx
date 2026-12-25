@@ -11,11 +11,14 @@ import type {
 // 「先行解析附件」随即失效 —— 所以规整时要能拿到这里的默认值（见 normalizeMultimodal）。
 import { Constants } from '@core/common/Constants'
 import { InteractiveTiers } from '@core/common/InteractiveTiers'
+import { RELEASE_NOTES } from '@core/common/ReleaseNotes'
 import { PersonalInstruction } from '@core/model/PersonalInstruction'
+import { setAigcMarkEnabled, useAigcMarkEnabled } from '../aigcState'
 import { useStore } from '../store'
 import { useSpeech } from '../speech/speechStore'
 import {
   IconArrowLeft,
+  IconBook,
   IconBrain,
   IconChart,
   IconCheck,
@@ -29,12 +32,24 @@ import {
   IconPlus,
   IconRefresh,
   IconSettings,
+  IconShield,
+  IconSparkle,
   IconSpeaker,
   IconStar,
   IconTrash
 } from '../icons'
 import { Picker } from './Picker'
-import { PersonalInstructionsPanel } from './PersonalInstructionsPanel'
+import { PersonalInstructionsPanel, instructionListSummary } from './PersonalInstructionsPanel'
+import { ReleaseNotesPage } from './ReleaseNotesPage'
+import { DeepSeekGuidePage } from './DeepSeekGuidePage'
+import {
+  LegalPage,
+  legalBackLabel,
+  legalParentView,
+  legalTitleOf,
+  type LegalViewState
+} from './LegalPage'
+import '../settings-extra.css'
 import {
   reinstallBundled,
   setShellBackend,
@@ -299,7 +314,7 @@ export function normalizeSearch(search: SearchDraft): SearchDraft {
   }
 }
 
-type SettingsSectionId =
+export type SettingsSectionId =
   | 'model'
   | 'advanced'
   | 'instruction'
@@ -309,6 +324,9 @@ type SettingsSectionId =
   | 'autoRead'
   | 'voice'
   | 'shell'
+  | 'releaseNotes'
+  | 'aigc'
+  | 'legal'
   | 'usage'
 
 type SettingsGroupId = 'model' | 'capability' | 'voice' | 'usage' | 'system'
@@ -330,6 +348,9 @@ const SECTION_LEAD: Record<SettingsSectionId, string> = {
   autoRead: '每轮回答生成完成后自动朗读；音色与语速在朗读控制条中调整。',
   voice: '录音转文字使用的 OpenAI 兼容转写接口。',
   shell: '选择 run_command 使用的命令环境；切换只影响之后执行的命令。',
+  releaseNotes: '集中查看随应用打包的全部历史版本发布说明，按产品发布顺序从新到旧排列。',
+  aigc: 'AI 生成内容标识总开关：默认关闭；开启后只对之后新生成、复制或导出的内容生效。',
+  legal: 'AI 生成内容标识说明、第三方组件与随包分发的许可证原文。',
   usage: '查看每日 token、费用与峰谷明细；所有统计都在本机完成。'
 }
 
@@ -417,9 +438,27 @@ export interface SettingsPageProps {
   open?: boolean
   /** 覆盖手机布局判定，只用于 SSR/预览：无头环境没有 matchMedia。 */
   compact?: boolean
+  /**
+   * 以下 overwrite 只用于 SSR / 预览：应用内这些状态由 SettingsPage 自己管理，
+   * 并且每次进入设置都从「模型配置」开始；无头渲染没有 useEffect / 点击，
+   * 提成 props 才能钉住「窄屏模型配置页右上角有配置指引」「二级子页首帧」等形态。
+   */
+  initialSection?: SettingsSectionId
+  initialDetailOpen?: boolean
+  initialGuideOpen?: boolean
+  initialReleaseFile?: string
+  initialLegalView?: LegalViewState
 }
 
-export function SettingsPage({ open: openOverride, compact: compactOverride }: SettingsPageProps = {}) {
+export function SettingsPage({
+  open: openOverride,
+  compact: compactOverride,
+  initialSection,
+  initialDetailOpen,
+  initialGuideOpen,
+  initialReleaseFile,
+  initialLegalView
+}: SettingsPageProps = {}) {
   const storeOpen = useStore((s) => s.settingsOpen)
   const open = openOverride ?? storeOpen
   const openSettings = useStore((s) => s.openSettings)
@@ -438,9 +477,18 @@ export function SettingsPage({ open: openOverride, compact: compactOverride }: S
 
   const detectedCompact = useCompactSettings()
   const compact = compactOverride ?? detectedCompact
-  const [section, setSection] = useState<SettingsSectionId>('model')
+  const [section, setSection] = useState<SettingsSectionId>(initialSection ?? 'model')
   // 手机端一级列表 / 二级详情的切换；桌面端两项同时显示，这个值不参与布局。
-  const [detailOpen, setDetailOpen] = useState(false)
+  const [detailOpen, setDetailOpen] = useState(initialDetailOpen ?? false)
+  // 8.0 设置子页：DeepSeek 配置指引（挂在模型配置内）、更新日志详情、合规与许可内部视图。
+  // 三者都由 SettingsPage 持有，顶栏标题与返回键（goBack）共用同一份状态。
+  const [guideOpen, setGuideOpen] = useState(initialGuideOpen ?? false)
+  const [releaseFile, setReleaseFile] = useState(initialReleaseFile ?? '')
+  const [legalView, setLegalView] = useState<LegalViewState>(
+    initialLegalView ?? { view: 'home' }
+  )
+  // AI生成标识总开关（渲染层 aigcState；默认关闭，升级后也保持关闭）
+  const aigcMarkEnabled = useAigcMarkEnabled()
   const [draft, setDraft] = useState<ApiConfigDto>(EMPTY)
   const [mmBaseUrl, setMmBaseUrl] = useState('')
   const [mmApiKey, setMmApiKey] = useState('')
@@ -500,6 +548,9 @@ export function SettingsPage({ open: openOverride, compact: compactOverride }: S
     if (open) {
       setSection('model')
       setDetailOpen(false)
+      setGuideOpen(false)
+      setReleaseFile('')
+      setLegalView({ view: 'home' })
     }
   }, [open])
 
@@ -729,8 +780,30 @@ export function SettingsPage({ open: openOverride, compact: compactOverride }: S
     openSettings(false)
   }
 
-  /** 手机端：二级页面返回一级列表；一级页面的返回才离开设置。 */
+  /**
+   * 返回键分层（与现有二级页一致：先退子视图，再退列表，最后才离开设置）：
+   *   1. 配置指引 → 回到模型配置；
+   *   2. 更新日志详情 → 回到更新日志列表；
+   *   3. 合规与许可内部视图 → 回到上一级视图 / 首页；
+   *   4. 手机端二级详情 → 回到一级列表；
+   *   5. 一级列表 / 桌面设置 → 离开设置页。
+   */
   function goBack(): void {
+    if (section === 'model' && guideOpen) {
+      setGuideOpen(false)
+      return
+    }
+    if (section === 'releaseNotes' && releaseFile !== '') {
+      setReleaseFile('')
+      return
+    }
+    if (section === 'legal') {
+      const parent = legalParentView(legalView)
+      if (parent !== null) {
+        setLegalView(parent)
+        return
+      }
+    }
     if (compact && detailOpen) {
       setDetailOpen(false)
       return
@@ -741,6 +814,24 @@ export function SettingsPage({ open: openOverride, compact: compactOverride }: S
   function openSection(id: SettingsSectionId): void {
     setSection(id)
     setDetailOpen(true)
+    // 切到别的设置项时收起上一项的子视图，下次点进来从列表 / 首页开始
+    setGuideOpen(false)
+    setReleaseFile('')
+    setLegalView({ view: 'home' })
+  }
+
+  /** 模型配置右上角「配置指引」：在同一个设置页内打开 DeepSeek 配置指引子页 */
+  function openGuide(): void {
+    setSection('model')
+    setDetailOpen(true)
+    setGuideOpen(true)
+  }
+
+  /** AI生成标识开关：落盘 + 即时更新渲染层状态；失败时提示并保持原值 */
+  function toggleAigcMark(enabled: boolean): void {
+    void setAigcMarkEnabled(enabled).catch((e: unknown) => {
+      pushNotice('error', `保存 AI生成标识 设置失败：${String(e)}`)
+    })
   }
 
   const provider = providerCopy(draft.provider)
@@ -778,12 +869,12 @@ export function SettingsPage({ open: openOverride, compact: compactOverride }: S
         return `${tier.name} · ${tier.tagline}`
       }
       case 'instruction': {
-        // 入口摘要跟持久化列表走：新建 / 编辑 / 删除后 reloadSettings 会带着新 settings
-        // 重新渲染设置页，条数自然更新（鸿蒙版用 onPageShow 手动刷新，React 里由 store 驱动）。
+        // 入口摘要跟持久化列表走：新建 / 编辑 / 删除 / 逐条开关后 reloadSettings 会带着
+        // 新 settings 重新渲染设置页；有停用条目时摘要改为「已开启 N 条」（对齐鸿蒙版）。
         const items = PersonalInstruction.parseList(
           settings?.prefs?.[Constants.LS_KEY_PERSONAL_INSTRUCTIONS] ?? ''
         )
-        return items.length === 0 ? '尚未添加' : `共 ${items.length} 条 · 自动拼进生效提示词`
+        return instructionListSummary(items)
       }
       case 'search': {
         const engineLabel =
@@ -802,6 +893,12 @@ export function SettingsPage({ open: openOverride, compact: compactOverride }: S
         return shellBack === 'bundled'
           ? '内置终端 · Termux 用户态'
           : '系统 Shell · /system/bin/sh'
+      case 'releaseNotes':
+        return `${RELEASE_NOTES.length} 篇 · 按发布顺序从新到旧`
+      case 'aigc':
+        return aigcMarkEnabled ? '已开启' : '已关闭'
+      case 'legal':
+        return 'AI 生成内容标识 · 第三方组件与许可'
       case 'usage':
         return '每日 Token 与费用 · 本地统计'
     }
@@ -824,6 +921,27 @@ export function SettingsPage({ open: openOverride, compact: compactOverride }: S
     { id: 'voice', label: '语音输入', group: 'voice', icon: <IconMic size={22} /> },
     { id: 'usage', label: '用量与成本', group: 'usage', icon: <IconChart size={22} /> }
   ]
+  // 系统分组：更新日志 / AI生成标识 / 合规与许可所有端可见；终端执行只在 Android 有桥时出现
+  navItems.push(
+    {
+      id: 'releaseNotes',
+      label: '更新日志',
+      group: 'system',
+      icon: <IconBook size={22} />
+    },
+    {
+      id: 'aigc',
+      label: 'AI生成标识',
+      group: 'system',
+      icon: <IconSparkle size={22} />
+    },
+    {
+      id: 'legal',
+      label: '合规与许可',
+      group: 'system',
+      icon: <IconShield size={22} />
+    }
+  )
   if (shellAvailable) {
     navItems.push({
       id: 'shell',
@@ -845,8 +963,35 @@ export function SettingsPage({ open: openOverride, compact: compactOverride }: S
   const activeSection = navItems.some((item) => item.id === section) ? section : 'model'
   const activeItem = navItems.find((item) => item.id === activeSection) ?? navItems[0]
 
-  const headerTitle = compact && detailOpen ? activeItem.label : '设置'
-  const headerHint = compact ? '' : '按模块管理模型、搜索、语音与执行环境，修改自动保存'
+  // 设置内部子页：标题与返回键都跟着当前子视图走，外层仍是同一个设置页
+  const currentRelease =
+    releaseFile === '' ? null : RELEASE_NOTES.find((item) => item.file === releaseFile) ?? null
+  const guideActive = activeSection === 'model' && guideOpen
+  const releaseDetail = activeSection === 'releaseNotes' && releaseFile !== ''
+  const legalSub = activeSection === 'legal' && legalView.view !== 'home'
+  const subviewTitle = guideActive
+    ? 'DeepSeek 配置指引'
+    : releaseDetail
+      ? currentRelease?.title ?? '发布说明'
+      : legalSub
+        ? legalTitleOf(legalView)
+        : ''
+  const headerTitle = subviewTitle !== '' ? subviewTitle : compact && detailOpen ? activeItem.label : '设置'
+  const headerHint =
+    compact || subviewTitle !== ''
+      ? ''
+      : '按模块管理模型、搜索、语音与执行环境，修改自动保存'
+  const hidePaneHead = guideActive || releaseDetail || legalSub
+  // 返回键的 title / aria-label 与实际动作一致：先退子视图，再退列表，最后离开设置
+  const backLabel = guideActive
+    ? '返回模型配置'
+    : releaseDetail
+      ? '返回更新日志'
+      : legalSub
+        ? legalBackLabel(legalView)
+        : compact && detailOpen
+          ? '返回设置列表'
+          : '返回'
   const showNav = !compact || !detailOpen
   const showPane = !compact || detailOpen
 
@@ -860,8 +1005,8 @@ export function SettingsPage({ open: openOverride, compact: compactOverride }: S
         <button
           type="button"
           className="icon-btn settings-page__back"
-          title={compact && detailOpen ? '返回设置列表' : '返回'}
-          aria-label={compact && detailOpen ? '返回设置列表' : '返回'}
+          title={backLabel}
+          aria-label={backLabel}
           onClick={goBack}
         >
           <IconArrowLeft size={22} />
@@ -870,6 +1015,12 @@ export function SettingsPage({ open: openOverride, compact: compactOverride }: S
           <strong>{headerTitle}</strong>
           {headerHint !== '' ? <span>{headerHint}</span> : null}
         </div>
+        {compact && detailOpen && activeSection === 'model' && !guideOpen ? (
+          <button type="button" className="settings-extra-head-action" onClick={openGuide}>
+            <IconBook size={16} />
+            配置指引
+          </button>
+        ) : null}
       </header>
 
       <div className="settings-page__body" data-detail={compact ? detailOpen : true}>
@@ -914,12 +1065,29 @@ export function SettingsPage({ open: openOverride, compact: compactOverride }: S
         {showPane ? (
           <div className="settings-pane" key={activeSection}>
             <div className="settings-pane__inner">
-              <header className="settings-pane__head">
-                <h2>{activeItem.label}</h2>
-                <p>{SECTION_LEAD[activeSection]}</p>
-              </header>
+              {hidePaneHead || compact ? null : (
+                <header className="settings-pane__head settings-extra-pane-head">
+                  <div className="settings-extra-pane-head__text">
+                    <h2>{activeItem.label}</h2>
+                    <p>{SECTION_LEAD[activeSection]}</p>
+                  </div>
+                  {activeSection === 'model' && !guideOpen ? (
+                    <button
+                      type="button"
+                      className="settings-extra-head-action"
+                      onClick={openGuide}
+                    >
+                      <IconBook size={16} />
+                      配置指引
+                    </button>
+                  ) : null}
+                </header>
+              )}
 
             {activeSection === 'model' ? (
+              guideOpen ? (
+                <DeepSeekGuidePage />
+              ) : (
               <>
                 {/* 配置方案：可以并存多套 API 配置并在其间一键切换，出错时也能两套轮流试。 */}
                 <SettingsCard
@@ -1124,6 +1292,7 @@ export function SettingsPage({ open: openOverride, compact: compactOverride }: S
                   删除当前配置
                 </button>
               </>
+              )
             ) : null}
 
             {activeSection === 'advanced' ? (
@@ -1540,6 +1709,54 @@ export function SettingsPage({ open: openOverride, compact: compactOverride }: S
                   ) : null}
                 </SettingsCard>
               </>
+            ) : null}
+
+            {activeSection === 'releaseNotes' ? (
+              <ReleaseNotesPage
+                selectedFile={releaseFile}
+                onSelect={(item) => setReleaseFile(item.file)}
+                onBack={() => setReleaseFile('')}
+              />
+            ) : null}
+
+            {activeSection === 'aigc' ? (
+              <>
+                <SettingsCard
+                  title="标识设置"
+                  description="总开关默认关闭；开启后界面、复制文本与生成 / 导出的内容会带 AI 生成标识。"
+                >
+                  <SettingsToggle
+                    title="AI生成标识"
+                    description={
+                      aigcMarkEnabled
+                        ? '已开启：界面、复制文本与生成的图片、文档等会带 AI 生成标识；仅影响之后新生成、复制或导出的内容，不追溯修改已有文件。'
+                        : '已关闭：界面不显示提示，复制文本与生成的图片、文档等不带 AI 生成标识；开启后仅对之后新生成、复制或导出的内容生效，不追溯修改已有文件。'
+                    }
+                    checked={aigcMarkEnabled}
+                    onChange={toggleAigcMark}
+                  />
+                </SettingsCard>
+                <div className="settings-notice settings-extra-aigc-note">
+                  <span className="settings-notice__icon" aria-hidden="true">
+                    <IconInfo size={16} />
+                  </span>
+                  <div>
+                    <p>
+                      <strong>默认关闭</strong>：新安装与版本更新后都保持关闭，只有你手动打开后才会写入标识。
+                    </p>
+                    <p>
+                      开关只影响之后新生成、复制或导出的内容，不追溯修改已有文件；关闭后，已完成标识的旧内容保持原样。
+                    </p>
+                    <p>
+                      开启时，界面角标、复制文本、Word / PowerPoint / Excel / SVG / PNG 导出与工作区压缩包按规则添加显式或隐式标识；关闭时均不添加。
+                    </p>
+                  </div>
+                </div>
+              </>
+            ) : null}
+
+            {activeSection === 'legal' ? (
+              <LegalPage view={legalView} onNavigate={setLegalView} />
             ) : null}
             </div>
           </div>

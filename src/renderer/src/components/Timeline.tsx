@@ -24,6 +24,9 @@ import { AskUserCard } from './AskUserCard'
 import { groupTurns, formatDuration, turnStats, finalRound, STOPPED_NOTE, type Turn } from '../turns'
 import { useStore } from '../store'
 import { copyText } from '../clipboard'
+import { AigcMark } from '@core/common/AigcMark'
+import { useAigcMarkEnabled } from '../aigcState'
+import { AigcBadge } from './AigcBadge'
 import { IconCheck, IconInteractive, IconWork } from '../icons'
 
 interface Props {
@@ -158,7 +161,7 @@ function TaskCard({
           className="act"
           title="复制任务原文"
           onClick={() => {
-            void copyText(message.content).then((ok) => {
+            void copyText(AigcMark.stampPlainText(message.content)).then((ok) => {
               pushNotice(ok ? 'info' : 'error', ok ? '已复制' : '复制失败：请长按选中文字后手动复制')
             })
           }}
@@ -182,6 +185,7 @@ export function WorkTurn({
   onEditToInput: (text: string) => void
 }) {
   const thinkingExpected = useStore((s) => s.thinkingEnabled)
+  const aigcEnabled = useAigcMarkEnabled()
   const stats = turnStats(turn)
 
   if (turn.user === null && turn.rounds.length === 0) {
@@ -221,6 +225,12 @@ export function WorkTurn({
                 {/* 工作模式同样只看是否在流式（原版 WorkTurnView 拿到的 uiLocked 就是 isStreaming）：
                     历史轮次的界面块也能继续操作，用户不必回到那轮重新跑一遍。 */}
                 <AssistantBody message={round} interactive={!running} />
+                {/* 工作模式最终回答（本回合最后一轮）末尾的 AI 生成显式标识。 */}
+                {aigcEnabled && isLast && !streaming && body.trim() !== '' ? (
+                  <div className="aigc-row">
+                    <AigcBadge />
+                  </div>
+                ) : null}
               </div>
             ) : null}
 
@@ -289,6 +299,7 @@ export function GroupedTurn({
   const final = finalRound(turn)
   const prior = turn.rounds.slice(0, Math.max(0, turn.rounds.length - 1))
   const thinkingExpected = useStore((s) => s.thinkingEnabled)
+  const aigcEnabled = useAigcMarkEnabled()
 
   // 本轮是否还在产出（原版 isStreaming）
   const streaming = running && final !== null && final.id === lastAssistantId
@@ -407,9 +418,17 @@ export function GroupedTurn({
               ) : null}
               {round.toolCalls.length > 0 ? <ToolList calls={round.toolCalls} variant="loop" streaming={streaming} /> : null}
               {(round.displayContent !== '' ? round.displayContent : round.content).trim() !== '' ? (
-                <div className="process-round__text">
-                  {round.displayContent !== '' ? round.displayContent : round.content}
-                </div>
+                <>
+                  <div className="process-round__text">
+                    {round.displayContent !== '' ? round.displayContent : round.content}
+                  </div>
+                  {/* 交互模式历史轮的正文同样带 AI 生成标识（与鸿蒙 section='content' 一致）。 */}
+                  {aigcEnabled ? (
+                    <div className="aigc-row aigc-row--history">
+                      <AigcBadge />
+                    </div>
+                  ) : null}
+                </>
               ) : null}
             </div>
           ))}
@@ -441,6 +460,12 @@ export function GroupedTurn({
             // —— 历史界面块与执行中的界面置灰，防重复提交。
             interactive={!running && final.id === lastAssistantId}
           />
+          {/* 交互模式消息底部：仅开关打开且最终正文结束后显示。 */}
+          {aigcEnabled && !streaming && bodyStarted ? (
+            <div className="aigc-row">
+              <AigcBadge />
+            </div>
+          ) : null}
           {!running ? (
             <MessageActions
               message={final}

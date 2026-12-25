@@ -1,4 +1,4 @@
-import { cpSync, createReadStream, existsSync, mkdirSync, statSync } from 'node:fs'
+import { cpSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { extname, resolve, sep } from 'node:path'
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -110,6 +110,106 @@ function pdfjsAssets(): Plugin {
   }
 }
 
+// ===== 技能库二进制资源（png/docx 等）=====
+//
+// Android 端没有可读的安装目录，src/mobile/resources.ts 启动时要把 resources/skills/** 写进 memfs；
+// 文本类用 import.meta.glob ?raw 内联，但 Vite 的 glob 不支持二进制 raw。
+// 这里用一个虚拟模块在 build / dev 时读盘，把二进制文件转成 base64 映射：
+//   key = 相对 resources/skills/ 的路径，value = base64。
+// 这样 `vite build -c vite.mobile.config.ts` 与 `vite dev`（android-check 用构建产物）都能取到原字节。
+const SKILLS_ROOT = resolve(ROOT, 'resources', 'skills')
+const SKILL_BINARY_EXTS = new Set([
+  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico',
+  '.docx', '.xlsx', '.pptx', '.doc', '.xls', '.ppt', '.pdf',
+  '.zip', '.gz', '.tar', '.7z', '.woff', '.woff2', '.ttf', '.otf', '.eot',
+  '.mp3', '.mp4', '.wav', '.webm', '.bin', '.wasm'
+])
+
+function listSkillBinaryFiles(): Array<[string, string]> {
+  const out: Array<[string, string]> = []
+  if (!existsSync(SKILLS_ROOT)) {
+    return out
+  }
+  const walk = (dir: string, prefix: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith('.')) {
+        continue
+      }
+      const rel: string = prefix === '' ? entry.name : prefix + '/' + entry.name
+      const full: string = resolve(dir, entry.name)
+      if (entry.isDirectory()) {
+        walk(full, rel)
+      } else if (entry.isFile() && SKILL_BINARY_EXTS.has(extname(entry.name).toLowerCase())) {
+        out.push([rel, full])
+      }
+    }
+  }
+  walk(SKILLS_ROOT, '')
+  out.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+  return out
+}
+
+const SKILL_BINARY_VIRTUAL_ID = 'virtual:guncat-skill-binary'
+const SKILL_BINARY_RESOLVED_ID = '\0' + SKILL_BINARY_VIRTUAL_ID
+
+function skillBinaryAssets(): Plugin {
+  return {
+    name: 'guncat-skill-binary-assets',
+    enforce: 'pre',
+    resolveId(source: string) {
+      if (source === SKILL_BINARY_VIRTUAL_ID) {
+        return SKILL_BINARY_RESOLVED_ID
+      }
+      return null
+    },
+    load(id: string) {
+      if (id !== SKILL_BINARY_RESOLVED_ID) {
+        return null
+      }
+      const assets: Record<string, string> = {}
+      for (const [rel, full] of listSkillBinaryFiles()) {
+        assets[rel] = readFileSync(full).toString('base64')
+      }
+      return 'export default ' + JSON.stringify(assets)
+    },
+    // dev 模式：技能二进制被增删改时让虚拟模块失效并整页刷新（资源在启动时一次性写入 memfs）。
+    // 用「二进制文件清单 + 大小 + mtime」签名判断是否真的变了：watcher.add 首次扫描会给每个
+    // 已有文件发 add 事件，没有签名比较会触发几百次 full-reload。纯文本技能文件的改动由
+    // Vite 对 ?raw 模块的常规 HMR 处理，不在这里刷新。
+    configureServer(server) {
+      const skillsRootNorm: string = SKILLS_ROOT.replace(/\\/g, '/')
+      const signature = (): string =>
+        listSkillBinaryFiles()
+          .map(([rel, full]) => {
+            const st = statSync(full)
+            return rel + ':' + st.size + ':' + st.mtimeMs
+          })
+          .join('|')
+      let lastSignature: string = signature()
+      const onSkillFile = (file: string): void => {
+        const normalized: string = file.replace(/\\/g, '/')
+        if (!normalized.startsWith(skillsRootNorm + '/')) {
+          return
+        }
+        const next: string = signature()
+        if (next === lastSignature) {
+          return
+        }
+        lastSignature = next
+        const mod = server.moduleGraph.getModuleById(SKILL_BINARY_RESOLVED_ID)
+        if (mod !== undefined) {
+          server.moduleGraph.invalidateModule(mod)
+        }
+        server.ws.send({ type: 'full-reload' })
+      }
+      server.watcher.add(SKILLS_ROOT)
+      server.watcher.on('add', onSkillFile)
+      server.watcher.on('change', onSkillFile)
+      server.watcher.on('unlink', onSkillFile)
+    }
+  }
+}
+
 export default defineConfig({
   root: resolve(ROOT, 'src/mobile'),
   base: './',
@@ -146,6 +246,7 @@ export default defineConfig({
   plugins: [
     mobilePlatformRedirect(),
     pdfjsAssets(),
+    skillBinaryAssets(),
     react(),
     nodePolyfills({
       include: ['events', 'stream', 'url', 'buffer', 'process', 'util'],

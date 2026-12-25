@@ -452,32 +452,37 @@ function TrendBadge({ trend }: { trend: unknown }) {
 function MetricView({ el }: { el: UiElement }) {
   const trend = UiNode.raw(el, 'trend')
   const previous = str(el, 'previousValue')
+  const subtext = str(el, 'subtext')
   return (
     <div className="gui-metric">
-      {previous !== '' ? (
-        <span className="gui-metric__prev">
-          <InlineMarkdown text={previous} />
+      {/* 数值与单位(subtext)在同一个文本流里: 放得下就紧跟数值同行, 放不下才整体换行 */}
+      <span className="gui-metric__main">
+        {previous !== '' ? (
+          <span className="gui-metric__prev">
+            <InlineMarkdown text={previous} />
+          </span>
+        ) : null}
+        <span className="gui-metric__value">
+          <InlineMarkdown text={str(el, 'value')} />
         </span>
-      ) : null}
-      <span className="gui-metric__value">
-        <InlineMarkdown text={str(el, 'value')} />
+        {subtext !== '' ? (
+          <span className="gui-metric__sub">
+            <InlineMarkdown text={subtext} />
+          </span>
+        ) : null}
       </span>
       {trend !== null ? <TrendBadge trend={trend} /> : null}
-      {str(el, 'subtext') !== '' ? (
-        <span className="gui-metric__sub">
-          <InlineMarkdown text={str(el, 'subtext')} />
-        </span>
-      ) : null}
     </div>
   )
 }
 
-function IconTextView({ el, ctx }: { el: UiElement; ctx: RenderCtx }) {
+function IconTextView({ el, ctx, forceVertical = false }: { el: UiElement; ctx: RenderCtx; forceVertical?: boolean }) {
   const icon = UiNode.element(el, 'icon')
   const layout = normalizeVariant(str(el, 'layout'), 'horizontal')
+  const vertical = forceVertical || layout === 'vertical'
   return (
     <div
-      className={`gui-icontext${layout === 'vertical' ? ' gui-icontext--column' : ''}${
+      className={`gui-icontext${vertical ? ' gui-icontext--column' : ''}${
         bool(el, 'bold') ? ' gui-icontext--bold' : ''
       }`}
     >
@@ -496,12 +501,13 @@ function IconTextView({ el, ctx }: { el: UiElement; ctx: RenderCtx }) {
   )
 }
 
-function ImageTextView({ el }: { el: UiElement }) {
+function ImageTextView({ el, forceVertical = false }: { el: UiElement; forceVertical?: boolean }) {
   const src = str(el, 'src')
   const layout = normalizeVariant(str(el, 'layout'), 'horizontal')
+  const vertical = forceVertical || layout === 'vertical'
   return (
     <div
-      className={`gui-icontext${layout === 'vertical' ? ' gui-icontext--column' : ''}${
+      className={`gui-icontext${vertical ? ' gui-icontext--column' : ''}${
         bool(el, 'bold') ? ' gui-icontext--bold' : ''
       }`}
     >
@@ -641,7 +647,7 @@ function ChartView({ el }: { el: UiElement }) {
     case 'HorizontalBarChart':
       return <HorizontalBarChartView labels={labels} series={seriesOf(el)} />
     case 'PieChart':
-      return <PieChartView labels={labels} values={UiNode.numList(el, 'values')} variant={variant} />
+      return <PieChartView labels={labels} values={UiNode.numList(el, 'values')} variant={variant} unit={str(el, 'unit')} />
     case 'RadialChart':
       return <RadialChartView labels={labels} values={UiNode.numList(el, 'values')} />
     case 'RadarChart':
@@ -1169,21 +1175,46 @@ function ListBlockView({ el, ctx }: { el: UiElement; ctx: RenderCtx }) {
 
 // ===== 卡片块 =====
 
+function defaultCardLayout(blockType: string): 'grid' | 'list' {
+  // 对齐鸿蒙 8.0 的卡片块默认值: 概览 / 情境默认两列网格, 其余三类默认单列 list。
+  return blockType === 'OverviewCardBlock' || blockType === 'ContextCardBlock' ? 'grid' : 'list'
+}
+
+// 卡片顶部: 两列窄格里的 IconText / ImageText 强制竖排(图标在上, 文字拿整格宽度),
+// 避免图标和标题抢宽度; 其余元素原样渲染。
+function renderCardTop(top: UiElement, ctx: RenderCtx, key: string, forceVertical: boolean): ReactNode {
+  if (top.type === 'IconText') {
+    return <IconTextView el={top} ctx={ctx} forceVertical={forceVertical} key={key} />
+  }
+  if (top.type === 'ImageText') {
+    return <ImageTextView el={top} forceVertical={forceVertical} key={key} />
+  }
+  return renderNode(top, ctx, key)
+}
+
 function CardBlockView({ el, ctx }: { el: UiElement; ctx: RenderCtx }) {
   const items = children(el, 'items')
-  const layout = normalizeVariant(str(el, 'layout'), 'row')
-  const gap = num(el, 'gap', 10)
+  const defaultLayout = defaultCardLayout(el.type)
+  const layout = normalizeVariant(str(el, 'layout', defaultLayout), defaultLayout)
+  const mode = layout === 'list' || layout === 'column' || layout === 'col' ? 'list' : 'grid'
+  const gap = num(el, 'gap', mode === 'grid' ? 10 : 8)
+  const count = items.length
   return (
-    <div
-      className={`gui-cardblock gui-cardblock--${layout === 'column' || layout === 'col' ? 'col' : 'row'}`}
-      style={{ gap }}
-    >
-      {items.map((item, i) => renderCardItem(item, ctx, i))}
+    <div className={`gui-cardblock gui-cardblock--${mode}`} style={{ gap }}>
+      {items.map((item, i) => {
+        // 两列网格: 只有一项、或奇数项的最后一项占整行; 其余落在窄格 → 顶部图标文字自动竖排。
+        const wide = mode === 'list' || count <= 1 || (i === count - 1 && count % 2 === 1)
+        return (
+          <div className={`gui-cardblock__cell${wide ? ' gui-cardblock__cell--wide' : ''}`} key={i}>
+            {renderCardItem(item, ctx, i, !wide)}
+          </div>
+        )
+      })}
     </div>
   )
 }
 
-function renderCardItem(item: UiElement, ctx: RenderCtx, key: number): ReactNode {
+function renderCardItem(item: UiElement, ctx: RenderCtx, key: number, narrow = false): ReactNode {
   switch (item.type) {
     case 'SnippetCardItem':
       return (
@@ -1194,15 +1225,17 @@ function renderCardItem(item: UiElement, ctx: RenderCtx, key: number): ReactNode
           ) : null}
         </div>
       )
-    case 'OverviewCardItem':
+    case 'OverviewCardItem': {
+      const top = UiNode.element(item, 'top')
       return (
         <div className="gui-carditem" key={key}>
-          {renderNode(UiNode.element(item, 'top'), ctx, `${key}-top`)}
+          {top !== null ? renderCardTop(top, ctx, `${key}-top`, narrow) : null}
           {UiNode.element(item, 'bottom') !== null ? (
             <div style={{ marginTop: 4 }}>{renderNode(UiNode.element(item, 'bottom'), ctx, `${key}-bottom`)}</div>
           ) : null}
         </div>
       )
+    }
     case 'ContextCardItem':
       return (
         <div
@@ -1258,6 +1291,29 @@ function renderCardItem(item: UiElement, ctx: RenderCtx, key: number): ReactNode
         </div>
       )
   }
+}
+
+// ===== 一句话总结卡片 =====
+// 每份交互界面回答底部固定展示一张「一句话总结」卡片; 样式沿用 Android 的卡片/主题变量
+// (var(--bg)/var(--border)/var(--accent)), 不照搬鸿蒙白底描边阴影。
+export function SummaryCard({ text }: { text: string }) {
+  const clean = text.trim()
+  if (clean === '') {
+    return null
+  }
+  return (
+    <div className="gui-summary" role="note" aria-label="一句话总结">
+      <span className="gui-summary__icon" aria-hidden="true">
+        {iconGlyph('sparkle')}
+      </span>
+      <div className="gui-summary__body">
+        <div className="gui-summary__label">一句话总结</div>
+        <div className="gui-summary__text">
+          <InlineMarkdown text={clean} />
+        </div>
+      </div>
+    </div>
+  )
 }
 
 // ===== 分派 =====
@@ -1326,6 +1382,9 @@ export function renderNode(el: UiElement | null, ctx: RenderCtx, key: string): R
     case 'Callout':
     case 'TextCallout':
       return <CalloutBlock el={el} key={key} />
+    case 'Summary':
+      // 一句话总结由 GuncatUiBlock 统一移到卡片流末尾渲染(见 GuncatUiParts.explicitSummary); 原位置不再重复。
+      return null
     case 'CodeBlock':
       return (
         <div key={key}>

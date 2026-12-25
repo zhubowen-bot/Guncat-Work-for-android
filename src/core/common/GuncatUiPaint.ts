@@ -95,6 +95,96 @@ export class UiNum {
   }
 }
 
+// 环形图/饼图图例的自适应排版。
+//
+// 真机反馈: 图例固定放右侧时, 单行 "数值 · 百分比" 会把名称挤到只剩几个字(截断成 …);
+// 为避开截断把图例整体挪到下方, 又让短图例在环形与图例之间留出一大片空白。
+// 这里按容器实测宽度与内容估算, 在三种布局里择优:
+//   inline —— 环形在左、图例在右, 数值与百分比同一行(短名称时最紧凑);
+//   split  —— 环形在左、图例在右, 百分比与具体值分两行(给名称让出宽度, 名称完整换行);
+//   below  —— 容器真的很窄时图例移到环形下方整行展示(同样不截断)。
+// 估算只决定选哪种布局, 文字本身始终可换行, 所以估偏几 vp 也不会再出现省略号。
+export class UiPieLayoutSpec {
+  // 'inline' | 'split' | 'below'
+  mode: string = 'inline';
+  // 数值列是否单行显示(百分比与带单位的具体值以 " · " 连接)
+  inlineValue: boolean = true;
+}
+
+export class UiPieLayout {
+  static readonly GAP: number = 12;
+  static readonly MARK: number = 14;
+  static readonly COL_GAP: number = 8;
+  static readonly MIN_LABEL: number = 72;
+  static readonly SAFETY: number = 6;
+
+  // 粗略估算单行文本宽度(vp): 中文/全角按 1 个字号, 大写字母与数字略窄, 空格最窄。
+  static textWidth(text: string, fontSize: number): number {
+    let w: number = 0;
+    for (let i: number = 0; i < text.length; i++) {
+      let code: number = text.charCodeAt(i);
+      if (code >= 0x2E80) {
+        w += fontSize;
+      } else if (code === 32) {
+        w += fontSize * 0.32;
+      } else if (code >= 65 && code <= 90) {
+        w += fontSize * 0.66;
+      } else {
+        w += fontSize * 0.58;
+      }
+    }
+    return w;
+  }
+
+  static decide(containerW: number, chartW: number, labels: string[],
+    percents: string[], values: string[]): UiPieLayoutSpec {
+    let spec: UiPieLayoutSpec = new UiPieLayoutSpec();
+    let w: number = containerW > 0 ? containerW : 328;
+    let maxLabel: number = 0;
+    let maxInlineValue: number = 0;
+    let maxStackedValue: number = 0;
+    for (let i: number = 0; i < labels.length; i++) {
+      let lw: number = UiPieLayout.textWidth(labels[i], 11);
+      if (lw > maxLabel) {
+        maxLabel = lw;
+      }
+      let p: string = i < percents.length ? percents[i] : '';
+      let v: string = i < values.length ? values[i] : '';
+      let pw: number = UiPieLayout.textWidth(p, 11);
+      if (pw > maxStackedValue) {
+        maxStackedValue = pw;
+      }
+      if (v !== '') {
+        let vw: number = UiPieLayout.textWidth(v, 10);
+        if (vw > maxStackedValue) {
+          maxStackedValue = vw;
+        }
+      }
+      let inline: string = v !== '' ? (v + ' · ' + p) : p;
+      let iw: number = UiPieLayout.textWidth(inline, 11);
+      if (iw > maxInlineValue) {
+        maxInlineValue = iw;
+      }
+    }
+    let sideBase: number = chartW + UiPieLayout.GAP + UiPieLayout.MARK + UiPieLayout.COL_GAP;
+    if (w >= sideBase + maxLabel + maxInlineValue + UiPieLayout.SAFETY) {
+      spec.mode = 'inline';
+      spec.inlineValue = true;
+      return spec;
+    }
+    if (w >= sideBase + UiPieLayout.MIN_LABEL + maxStackedValue + UiPieLayout.SAFETY) {
+      spec.mode = 'split';
+      spec.inlineValue = false;
+      return spec;
+    }
+    spec.mode = 'below';
+    let belowNeed: number = UiPieLayout.MARK + UiPieLayout.COL_GAP + maxLabel +
+      maxInlineValue + UiPieLayout.SAFETY;
+    spec.inlineValue = w >= belowNeed;
+    return spec;
+  }
+}
+
 // 二维点
 export class UiPoint {
   x: number = 0;
@@ -103,6 +193,24 @@ export class UiPoint {
   constructor(x: number, y: number) {
     this.x = x;
     this.y = y;
+  }
+}
+
+// 图表文字标签的定位框(全部按 vp)
+export class UiLabelBox {
+  x: number = 0;
+  y: number = 0;
+  w: number = 0;
+  h: number = 0;
+  // 'start' | 'center' | 'end': 标签在框内的水平对齐方式
+  align: string = 'center';
+
+  constructor(x: number, y: number, w: number, h: number, align: string) {
+    this.x = x;
+    this.y = y;
+    this.w = w;
+    this.h = h;
+    this.align = align;
   }
 }
 
@@ -445,6 +553,47 @@ export class UiChartGeom {
       let x: number = c + radius * Math.cos(angle);
       let y: number = c + radius * Math.sin(angle);
       out.push('M' + UiChartGeom.n(c) + ' ' + UiChartGeom.n(c) + ' L' + UiChartGeom.n(x) + ' ' + UiChartGeom.n(y));
+    }
+    return out;
+  }
+
+  // 雷达各轴标签的定位框: 贴着对应顶点外侧摆放(左/右两侧按边缘对齐, 上/下居中),
+  // 避免把全部维度名挤在图表下方一排、看不出哪个名字对应哪条轴。
+  static radarLabelBoxes(count: number, radius: number, size: number, gap: number,
+    boxW: number, boxH: number): UiLabelBox[] {
+    let out: UiLabelBox[] = [];
+    if (count <= 0) {
+      return out;
+    }
+    let box: number = size > 0 ? size : UiChartGeom.RADAR_SIZE;
+    let c: number = box / 2;
+    for (let i: number = 0; i < count; i++) {
+      let angle: number = (i / count) * Math.PI * 2 - Math.PI / 2;
+      let cos: number = Math.cos(angle);
+      let sin: number = Math.sin(angle);
+      let vx: number = c + radius * cos;
+      let vy: number = c + radius * sin;
+      let x: number = 0;
+      let y: number = 0;
+      let align: string = 'center';
+      if (cos > 0.25) {
+        align = 'start';
+        x = vx + gap;
+        y = vy - boxH / 2;
+      } else if (cos < -0.25) {
+        align = 'end';
+        x = vx - gap - boxW;
+        y = vy - boxH / 2;
+      } else if (sin < 0) {
+        align = 'center';
+        x = vx - boxW / 2;
+        y = vy - gap - boxH;
+      } else {
+        align = 'center';
+        x = vx - boxW / 2;
+        y = vy + gap;
+      }
+      out.push(new UiLabelBox(x, y, boxW, boxH, align));
     }
     return out;
   }

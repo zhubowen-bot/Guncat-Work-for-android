@@ -24,6 +24,11 @@ import type {
   WorkspaceBinaryDto,
   WorkspaceEntryDto,
   WorkspaceInfoDto,
+  WorkspaceManagerExportDto,
+  WorkspaceManagerResultDto,
+  WorkspaceManagerSpaceDto,
+  WorkspaceManagerTextDto,
+  WorkspaceManagerUploadDto,
   WorkAnswerRequest,
   WorkRunRequest
 } from '@ipc/contract'
@@ -106,6 +111,41 @@ export interface GuncatApi {
     setCustom(conversationId: string, dir: string | null): Promise<WorkspaceInfoDto>
     /** 命令审批档位：'ask' 每条都问 | 'ask-risk' 危险才问 | 'auto' 模型先审（默认）| 'full-access' 完全权限（硬禁仍生效） */
     setCommandPermission(conversationId: string, permission: string): Promise<WorkspaceInfoDto>
+  }
+  /**
+   * 文件管理（8.0，对齐鸿蒙 WorkspaceManagerPage）：历史对话工作区浏览 / 预览 / 改名 / 删除 /
+   * 新建文件夹 / 上传 / 打包导出 / 分享。两套宿主（Electron IPC 与 Android WebView）都实现。
+   * 与 workspace.* 并存：旧调用与测试断言不动，新页面只用这一组接口。
+   */
+  workspaceManager: {
+    /** 列出「已有内容的工作区」及其会话信息（空工作区不出现；仅过滤根这一层） */
+    list(): Promise<WorkspaceManagerSpaceDto[]>
+    /** 列单层目录；path 为空串 = 工作区根。目录/文件带真实修改时间（毫秒） */
+    listDir(conversationId: string, path: string): Promise<WorkspaceEntryDto[]>
+    /** 文本预览：最多读取前 128KB；truncated=true 时界面标注截断 */
+    read(conversationId: string, path: string): Promise<WorkspaceManagerTextDto>
+    /** 按字节读取（data URL），图片等页内预览用；上限 16MB */
+    readBinary(conversationId: string, path: string): Promise<WorkspaceBinaryDto>
+    /** 其余格式走系统默认程序 / 「打开方式」 */
+    openFile(conversationId: string, path: string): Promise<void>
+    /** 在系统文件管理器中定位（桌面）；Android 提示到「我的文件/下载」查看导出文件 */
+    reveal(conversationId: string, path: string): Promise<void>
+    /** 重命名文件/文件夹（只改最后一段；作用于真实工作区） */
+    rename(conversationId: string, path: string, newName: string): Promise<WorkspaceManagerResultDto>
+    /** 删除文件/文件夹（二次确认在页面；作用于真实工作区，不可恢复） */
+    remove(conversationId: string, path: string): Promise<WorkspaceManagerResultDto>
+    /** 在 parentPath（'' = 根）下新建文件夹 */
+    createFolder(
+      conversationId: string,
+      parentPath: string,
+      name: string
+    ): Promise<WorkspaceManagerResultDto>
+    /** 选择设备文件并导入到 targetDir（'' = 根）；取消时 canceled=true */
+    upload(conversationId: string, targetDir: string): Promise<WorkspaceManagerUploadDto>
+    /** 打包导出：path 为空 = 整个工作区；目录 = 打包该目录；单文件 = 导出单个文件（AIGC 文本带标识副本） */
+    exportZip(conversationId: string, path?: string): Promise<WorkspaceManagerExportDto>
+    /** 分享单个工作区文件（AIGC 开启时文本类使用带标识的副本字节） */
+    share(conversationId: string, path: string): Promise<TransferResultDto>
   }
   app: {
     info(): Promise<AppInfoDto>

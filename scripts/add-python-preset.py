@@ -10,8 +10,8 @@ reportlab 等纯 Python 包。这些包不依赖 Android ABI，直接解压进
 pycryptodomex）在 Termux 主仓库和 TUR 仓库里是 .deb，由
 scripts/add-termux-packages.py 负责，不在这里重复。
 
-用法（仓库根目录，需联网）：
-    python scripts/add-python-preset.py            # 下载 + 合并进 bootstrap
+用法（仓库根目录）：
+    python scripts/add-python-preset.py            # 下载（缓存优先）+ 合并进 bootstrap
     python scripts/add-python-preset.py --verify   # 只检查现有 bootstrap 内容
 
 产物：
@@ -19,6 +19,10 @@ scripts/add-termux-packages.py 负责，不在这里重复。
 
 清单：scripts/python-preset-packages.txt
 本地辅助模块：scripts/python-preset/*.py
+随包 Python 库：resources/python/**/*.py（guncat_office，桌面/Android 共用同一份源码）
+
+依赖下载会先查 .tmp/python-wheels 缓存：清单里的 36 个包都已缓存时全程不访问 PyPI；
+缓存缺失的包才会联网下载（UI 机器上需要能访问 pypi.org）。
 """
 from __future__ import annotations
 
@@ -37,6 +41,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSET = os.path.join(ROOT, 'android', 'app', 'src', 'main', 'assets', 'termux', 'bootstrap-aarch64.zip')
 SPEC = os.path.join(ROOT, 'scripts', 'python-preset-packages.txt')
 LOCAL = os.path.join(ROOT, 'scripts', 'python-preset')
+# 随包 Python 本地库（桌面/Android 单一来源）：resources/python/<pkg>/*.py。
+# 目前是 Office Studio 引擎 guncat_office（docx/pptx/xlsx + 预览 + 动效 + 图标）。
+PYTHON_RESOURCES = os.path.join(ROOT, 'resources', 'python')
 TMP = os.path.join(ROOT, '.tmp', 'python-preset')
 CACHE = os.path.join(ROOT, '.tmp', 'python-wheels')
 STAGE = os.path.join(TMP, 'stage')
@@ -86,6 +93,19 @@ REQUIRED = [
     'guncat_net.py',
     'guncat_mp.py',
     'Crypto/__init__.py',
+    # Office Studio 引擎（resources/python/guncat_office，源码随 resources 打包）
+    'guncat_office/__init__.py',
+    'guncat_office/core.py',
+    'guncat_office/docx.py',
+    'guncat_office/docx_preview.py',
+    'guncat_office/icons.py',
+    'guncat_office/motion.py',
+    'guncat_office/ppt.py',
+    'guncat_office/ppt_motion.py',
+    'guncat_office/ppt_preview.py',
+    'guncat_office/xlsx.py',
+    'guncat_office/xlsx_formula.py',
+    'guncat_office/xlsx_preview.py',
 ]
 
 
@@ -173,6 +193,28 @@ def stage_file(rel_path: str, data: bytes, mode: int = 0o644) -> None:
         os.chmod(dest, 0o755)
     elif os.path.exists(dest):
         os.chmod(dest, 0o644)
+
+
+def find_cached(name: str, version: str, sdist: bool) -> str | None:
+    """在 .tmp/python-wheels 缓存里找与清单版本完全匹配的轮子/源码包；命中则跳过 PyPI 查询。"""
+    if not os.path.isdir(CACHE):
+        return None
+    # 分发文件名里的项目名可能是 XlsxWriter / xlsxwriter、python-dateutil / python_dateutil。
+    prefixes = set()
+    for variant in (name, name.replace('-', '_'), name.replace('_', '-')):
+        prefixes.add(f'{variant}-{version}'.lower())
+    matches = []
+    for filename in sorted(os.listdir(CACHE)):
+        lower = filename.lower()
+        if sdist:
+            if not lower.endswith(('.tar.gz', '.tar.bz2', '.zip')):
+                continue
+            if any(lower in (prefix + '.tar.gz', prefix + '.tar.bz2', prefix + '.zip') for prefix in prefixes):
+                matches.append(os.path.join(CACHE, filename))
+        else:
+            if lower.endswith('.whl') and any(lower.startswith(prefix + '-') for prefix in prefixes):
+                matches.append(os.path.join(CACHE, filename))
+    return matches[0] if matches else None
 
 
 def install_wheel(path: str) -> int:
@@ -314,16 +356,26 @@ def install_sdist(name: str, version: str, path: str) -> int:
 
 
 def install_local_modules() -> int:
+    """把本地 Python 模块原样装进 site-packages。
+
+    两个来源：
+      - scripts/python-preset/*.py：兼容层与辅助模块（sitecustomize / guncat_fonts / Crypto…）；
+      - resources/python/**/*.py：随包 Python 库（guncat_office/…），桌面与 Android 共用同一份源码。
+    相对各自来源根目录的路径即 site-packages 内的路径（guncat_office/__init__.py → SITE/guncat_office/__init__.py）。
+    """
     added = 0
-    for dirpath, dirs, files in os.walk(LOCAL):
-        dirs[:] = [d for d in dirs if d != '__pycache__']
-        for filename in files:
-            if not filename.endswith('.py'):
-                continue
-            source = os.path.join(dirpath, filename)
-            rel = os.path.relpath(source, LOCAL).replace('\\', '/')
-            stage_file(f'{SITE}/{rel}', open(source, 'rb').read())
-            added += 1
+    for base in (LOCAL, PYTHON_RESOURCES):
+        if not os.path.isdir(base):
+            continue
+        for dirpath, dirs, files in os.walk(base):
+            dirs[:] = sorted(d for d in dirs if d != '__pycache__')
+            for filename in sorted(files):
+                if not filename.endswith('.py'):
+                    continue
+                source = os.path.join(dirpath, filename)
+                rel = os.path.relpath(source, base).replace('\\', '/')
+                stage_file(f'{SITE}/{rel}', open(source, 'rb').read())
+                added += 1
     return added
 
 
@@ -335,8 +387,13 @@ def prepare_stage(entries) -> int:
     total = 0
     for index, (name, version, sdist) in enumerate(entries, 1):
         log(f'[{index}/{len(entries)}] {name}=={version}{" (sdist)" if sdist else ""}')
-        filename, url, sha256 = pick_artifact(name, version, sdist)
-        path = fetch(url, os.path.join(CACHE, filename), sha256)
+        cached = find_cached(name, version, sdist)
+        if cached is not None:
+            log(f'  cached  {os.path.basename(cached)}')
+            path = cached
+        else:
+            filename, url, sha256 = pick_artifact(name, version, sdist)
+            path = fetch(url, os.path.join(CACHE, filename), sha256)
         if sdist:
             total += install_sdist(name, version, path)
         else:
@@ -418,9 +475,31 @@ def verify() -> int:
             if name.startswith(f'{SITE}/'):
                 top = name[len(SITE) + 1:].split('/')[0]
                 counts[top] = counts.get(top, 0) + 1
+        # resources/python/** 是随包 Python 库的单一来源：bootstrap 里的副本必须与源码逐字节一致，
+        # 防止改了资源却忘记重跑脚本时 --verify 仍误报通过。
+        resource_files = 0
+        if os.path.isdir(PYTHON_RESOURCES):
+            for dirpath, dirs, files in os.walk(PYTHON_RESOURCES):
+                dirs[:] = sorted(d for d in dirs if d != '__pycache__')
+                for filename in sorted(files):
+                    if not filename.endswith('.py'):
+                        continue
+                    full = os.path.join(dirpath, filename)
+                    rel = os.path.relpath(full, PYTHON_RESOURCES).replace('\\', '/')
+                    resource_files += 1
+                    entry_name = f'{SITE}/{rel}'
+                    source_path = os.path.relpath(full, ROOT).replace('\\', '/')
+                    if entry_name not in names:
+                        problems.append(f'缺少 {entry_name}（来自 {source_path}）')
+                        continue
+                    with archive.open(entry_name) as handle:
+                        packaged = handle.read()
+                    if packaged != open(full, 'rb').read():
+                        problems.append(f'{entry_name} 与 {source_path} 内容不一致（请重跑 python scripts/add-python-preset.py）')
     log(f'站点包入口 {len(counts)} 个，文件 {sum(counts.values())} 个')
-    for key in ('pandas', 'matplotlib', 'numpy', 'scipy', 'PIL', 'sympy', 'reportlab', 'openpyxl', 'docx', 'pptx'):
+    for key in ('pandas', 'matplotlib', 'numpy', 'scipy', 'PIL', 'sympy', 'reportlab', 'openpyxl', 'docx', 'pptx', 'guncat_office'):
         log(f'  {key:12} {counts.get(key, 0)} files')
+    log(f'随包 Python 库 resources/python：{resource_files} 个 .py 与 bootstrap 校验一致')
     if problems:
         for problem in problems:
             log('  [FAIL] ' + problem)

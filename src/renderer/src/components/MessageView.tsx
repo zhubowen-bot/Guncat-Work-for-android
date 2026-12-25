@@ -17,6 +17,9 @@ import { useSpeech, speechTextOf } from '../speech/speechStore'
 import { useStore } from '../store'
 import { copyText, selectionTextWithin } from '../clipboard'
 import { formatStats, stripMarkdown } from '../turns'
+import { AigcMark } from '@core/common/AigcMark'
+import { useAigcMarkEnabled } from '../aigcState'
+import { AigcBadge } from './AigcBadge'
 import {
   IconBrain,
   IconChevronDown,
@@ -176,9 +179,12 @@ export function MessageActions({
    * 复制。用户在正文里刚选过文字时优先复制那一段 —— 此前无论选没选都复制整条，
    * 于是「选一小段、点复制、粘出来是全文」。
    */
-  function copy(value: string, label: string, container: Element | null): void {
+  function copy(value: string, label: string, container: Element | null, markdown: boolean): void {
     const selected = selectionTextWithin(container)
-    const text = selected !== '' ? selected : value
+    // 仅在「AI生成标识」打开时追加显式标识；选中片段按纯文本追加，复制 Markdown 原文追加引用式 > AI生成。
+    const text = markdown && selected === ''
+      ? AigcMark.stampMarkdown(value)
+      : AigcMark.stampPlainText(selected !== '' ? selected : value)
     void copyText(text).then((ok) => {
       if (!ok) {
         pushNotice('error', '复制失败：请长按选中文字后使用系统的「复制」')
@@ -199,7 +205,8 @@ export function MessageActions({
           copy(
             stripMarkdown(text),
             '已复制',
-            e.currentTarget.closest('.msg, .answer, .task-card')
+            e.currentTarget.closest('.msg, .answer, .task-card'),
+            false
           )
         }
       >
@@ -210,7 +217,7 @@ export function MessageActions({
         className="act"
         title="复制 Markdown 原文（选中了正文的一部分时只复制那一段）"
         onClick={(e) =>
-          copy(text, '已复制 Markdown', e.currentTarget.closest('.msg, .answer, .task-card'))
+          copy(text, '已复制 Markdown', e.currentTarget.closest('.msg, .answer, .task-card'), true)
         }
       >
         <IconCopy size={14} />
@@ -322,6 +329,7 @@ export function MessageView({
   // 原版 ChatBubbleView：思考条在「流式中」或「已有思考内容」时出现；
   // 关掉深度思考时不挂空的思考条（否则那条永远不填内容，看起来像卡住）。
   const thinkingExpected = useStore((s) => s.thinkingEnabled)
+  const aigcEnabled = useAigcMarkEnabled()
 
   if (isUser) {
     return (
@@ -375,7 +383,9 @@ export function MessageView({
             title="复制这条消息（选中了一部分时只复制选中内容）"
             onClick={(e) => {
               const selected = selectionTextWithin(e.currentTarget.closest('.msg'))
-              void copyText(selected !== '' ? selected : body).then((ok) => {
+              // 与鸿蒙 copyMessagePlain 一致：复制消息纯文本时按开关追加显式标识。
+              const text = AigcMark.stampPlainText(selected !== '' ? selected : body)
+              void copyText(text).then((ok) => {
                 if (!ok) {
                   pushNotice('error', '复制失败：请长按选中文字后使用系统的「复制」')
                   return
@@ -415,6 +425,12 @@ export function MessageView({
         ) : null}
         <div className="bubble bubble--ai">
           <AssistantBody message={message} interactive={interactive} />
+          {/* AI 生成显式标识：仅开关打开且回答结束后放在正文末尾，与内容同屏可见。 */}
+          {aigcEnabled && !streaming && message.content !== '' ? (
+            <div className="aigc-row">
+              <AigcBadge />
+            </div>
+          ) : null}
           {/* 操作行只在**回答结束后**出现（原版 ChatBubbleView 的条件是
               `!isStreaming && content !== '' && (!isWork || isLastAssistant)`）：
               流式时给一排还没意义的按钮，既闪又容易误点。 */}

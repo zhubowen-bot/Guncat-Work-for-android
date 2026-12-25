@@ -122,6 +122,7 @@ export function Sidebar() {
   const deleteConversation = useStore((s) => s.deleteConversation)
   const openSettings = useStore((s) => s.openSettings)
   const openUsage = useStore((s) => s.openUsage)
+  const openFileManager = useStore((s) => s.openFileManager)
   const openTableOcr = useStore((s) => s.openTableOcr)
   const running = useStore((s) => s.running)
   const workspaceOpen = useStore((s) => s.workspaceOpen)
@@ -157,6 +158,13 @@ export function Sidebar() {
           onClick={() => void createConversation()}
         >
           <IconPlus size={19} />
+        </button>
+        <button
+          className="rail__btn"
+          title="文件管理"
+          onClick={() => openFileManager(true)}
+        >
+          <IconFolder size={19} />
         </button>
         <div className="rail__spacer" />
         {/* 折叠后侧栏底部的「工作区」入口会整块消失，这里必须补一个 ——
@@ -205,6 +213,18 @@ export function Sidebar() {
         >
           <IconPlus size={15} />
           新建会话
+        </button>
+        {/* 8.0 文件管理入口：沿用 Android 侧栏的列表行样式（不是玻璃胶囊/品牌蓝），
+            宽屏在「新建会话」下方、窄屏抽屉在「新建对话」下方、「表格提取」上方。
+            样式在工作区共用的 fileManager.css 里（.fm-sidebar-entry）。 */}
+        <button
+          type="button"
+          className="fm-sidebar-entry"
+          title="文件管理（浏览 / 清理所有历史对话工作区里的文件）"
+          onClick={() => openFileManager(true)}
+        >
+          <IconFolder size={15} />
+          <span>文件管理</span>
         </button>
       </div>
 

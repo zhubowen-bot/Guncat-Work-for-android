@@ -1286,3 +1286,19 @@ body.platform-android code {
     min-height: 46px;
   }
 }
+
+/* AI 生成标识角标：窄屏保持小号浅灰、不挤压正文与操作行 */
+@media (max-width: 860px) {
+  .aigc-badge {
+    font-size: 9.5px;
+    padding: 2px 6px;
+  }
+
+  .aigc-row {
+    padding: 2px 0 3px;
+  }
+
+  .speech-bar .aigc-badge {
+    flex: none;
+  }
+}

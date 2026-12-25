@@ -230,11 +230,13 @@ export function PersonalInstructionEditPage({
     const list = parseInstructionList(raw)
     const item = PersonalInstruction.create(name, content, orderedScopes)
     if (isEditing) {
-      // 编辑：保留原 id，只更新内容与保存时间（对齐鸿蒙版 save()）
+      // 编辑：保留原 id 与启用状态，只更新内容与保存时间（对齐鸿蒙版 save()）
       item.id = editId
       item.updatedAt = Date.now()
       const index = PersonalInstruction.indexOfId(list, editId)
       if (index >= 0) {
+        // 关掉的条目编辑后仍保持关闭, 不会因为保存一次就悄悄重新启用
+        item.enabled = list[index].enabled
         list[index] = item
       } else {
         // 原条目已被删除：保存等效于重新创建，避免「编辑一个不存在的 id」静默丢内容

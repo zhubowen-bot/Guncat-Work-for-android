@@ -8,6 +8,7 @@ import { WorkspacePanel } from './components/WorkspacePanel'
 import { Picker } from './components/Picker'
 import { SettingsPage } from './components/SettingsPage'
 import { UsagePage } from './components/UsagePage'
+import { FileManagerPage } from './components/FileManagerPage'
 import { PersonalInstructionEditPage } from './components/PersonalInstructionEditPage'
 import { SpeechBar } from './components/SpeechBar'
 import { agentById, isVirtualAgentId } from './conversations'
@@ -85,6 +86,8 @@ export default function App() {
   const settings = useStore((s) => s.settings)
   const settingsOpen = useStore((s) => s.settingsOpen)
   const usageOpen = useStore((s) => s.usageOpen)
+  // 文件管理（8.0）：与设置/用量同级的独立全屏页（入口在侧栏「新建会话」下方的列表行）
+  const fileManagerOpen = useStore((s) => s.fileManagerOpen)
   // 个性化指令编辑页：渲染优先级最高（编辑一条指令时设置页仍保持打开，返回即回到列表）
   const instructionEditorOpen = useStore((s) => s.instructionEditorOpen)
   const reloadSettings = useStore((s) => s.reloadSettings)
@@ -295,6 +298,8 @@ export default function App() {
     >
       {instructionEditorOpen ? (
         <PersonalInstructionEditPage />
+      ) : fileManagerOpen ? (
+        <FileManagerPage />
       ) : usageOpen ? (
         <UsagePage />
       ) : settingsOpen ? (

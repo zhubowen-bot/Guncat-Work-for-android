@@ -46,6 +46,12 @@ import type { PersonalInstruction } from '@core/model/PersonalInstruction'
 import { PersonalInstructionStore } from '@core/service/PersonalInstructionStore'
 import { LoopDecisions } from '@core/common/LoopDecisions'
 import { ContextBudget } from '@core/common/ContextBudget'
+import { CompactionRetention, RetainedUserRequirement } from '@core/common/CompactionRetention'
+import { ShellCommandPolicy } from '@core/common/ShellCommandPolicy'
+import { ToolScheduler, ScheduledGroup } from '@core/common/ToolScheduler'
+import { AigcMark } from '@core/common/AigcMark'
+import { SkillRuntime } from '@core/common/SkillRuntime'
+import { SpillStore } from '@core/service/SpillStore'
 import type { BudgetAnchor } from '@core/common/ContextBudget'
 import type { BudgetHeadFactory } from '@core/common/ContextBudget'
 import { generateMessageId } from '@core/common/Utils'
@@ -64,7 +70,7 @@ import {
 import { WEB_FETCH_TOOL_NAME, HarnessTools } from '@core/service/HarnessTools'
 import { AskUserBridge, PendingAsk, AskPhase } from '@core/service/AskUserBridge'
 import { CommandGuard } from '@core/service/CommandGuard'
-import { CommandService } from '@core/service/CommandService'
+import { CommandService, RUN_COMMAND_TOOL_NAME } from '@core/service/CommandService'
 import { ScheduleService } from '@core/service/ScheduleService'
 import { GoalService } from '@core/service/GoalService'
 import { WorkspaceInstructionsService } from '@core/service/WorkspaceInstructionsService'
@@ -210,6 +216,9 @@ export class SessionManager {
     // 交互模式「能力调度」档位主体提示词(resources/interactive-tier-*.md)：
     // 必须在任何交互模式请求之前读进内存；读失败的档位由 AgentLoopService 回退轻简档。
     await AgentLoader.loadInteractiveTierPrompts(ctx)
+    // AI 生成标识总开关：新键默认 false（升级后保持关闭），启动即同步进程级 AigcMark
+    // （主进程导出/打包与 shellExec 子进程环境都读它）。
+    await this.loadAigcMarkEnabled(ctx)
     try {
       this.conversations = await StorageManager.loadConversations(ctx)
     } catch {
@@ -228,6 +237,15 @@ export class SessionManager {
       if (fixed !== '' && conv.mode !== fixed) {
         conv.mode = fixed
       }
+    }
+    // 同一模式名下只该有一条空的新对话：清掉旧版本可能堆出来的重复空草稿
+    // （只删工作区没有文件的空对话；已有落盘文件的空草稿保留；运行中的会话不删）。
+    const prunedDrafts: string[] = this.pruneStaleEmptyDrafts()
+    for (const removedId of prunedDrafts) {
+      this.emit({ type: 'conversation:deleted', conversationId: removedId })
+    }
+    if (prunedDrafts.length > 0) {
+      await this.persist()
     }
     // 一次性档位迁移：老版本里 'auto' 的含义是「危险命令也不问人」，那其实是**完全权限**而不是
     // 自动审批；新版本把那个语义改名为 'full-access'，'auto' 让给「模型先审、拦下才找人」。
@@ -311,12 +329,15 @@ export class SessionManager {
     // LocalWebSearch.settings 是进程级单例，不 bind 的话永远停在默认值（Bing / 默认条数），
     // 用户配的引擎与 Key 一律不生效 —— 原版在 ChatViewModel.init 里做了这一步，桌面端漏了。
     await this.bindLocalSearchConfig(ctx)
+    // AI 生成标识总开关（StorageManager 布尔键，默认关闭）：读设置时也同步一次 AigcMark，
+    // 供 renderer 初始化与主进程导出/打包使用。
+    const aigcMarkEnabled: boolean = await this.loadAigcMarkEnabled(ctx)
     return {
       apiConfig: apiConfig === null ? null : SessionManager.toApiConfigDto(apiConfig),
       apiProfiles: profiles.map((p) => SessionManager.toApiProfileDto(p)),
       currentApiProfileId: currentId,
       multimodalConfig: SessionManager.toMultimodalDto(multimodalConfig),
-      flags: {},
+      flags: { [Constants.LS_KEY_AIGC_MARK_ENABLED]: aigcMarkEnabled },
       prefs: await this.loadStringPrefs(),
       credentialState: secretStorageState()
     }
@@ -553,7 +574,26 @@ export class SessionManager {
   }
 
   async saveFlag(key: string, value: boolean): Promise<void> {
+    // AI 生成标识总开关：先同步进程级标志，再落盘；保存失败时内存态也与用户选择一致。
+    if (key === Constants.LS_KEY_AIGC_MARK_ENABLED) {
+      AigcMark.setEnabled(value)
+    }
     await StorageManager.saveBoolean(this.ctx(), key, value)
+  }
+
+  /**
+   * 读取 AI 生成标识总开关（StorageManager 布尔键，默认 false —— 升级后也保持关闭），
+   * 并把进程级 AigcMark 同步到同一值。导出/复制/打包与 shellExec 子进程环境都读 AigcMark。
+   */
+  private async loadAigcMarkEnabled(ctx: Context): Promise<boolean> {
+    let enabled: boolean = false
+    try {
+      enabled = await StorageManager.loadBoolean(ctx, Constants.LS_KEY_AIGC_MARK_ENABLED, false)
+    } catch {
+      enabled = false
+    }
+    AigcMark.setEnabled(enabled)
+    return enabled
   }
 
   async saveString(key: string, value: string): Promise<void> {
@@ -684,12 +724,154 @@ export class SessionManager {
         : agentId === Constants.MODE_INTERACTIVE
           ? Constants.MODE_INTERACTIVE
           : mode
+    // 同一模式只保留一条空的新对话（对齐 hmos 8.0 startNewConversation /
+    // pruneEmptyConversationsForAgent 的语义，按模式 chat/work/interactive 分组）：
+    //   1. 已带工作区文件的空草稿（分享/拍照先落盘、用户还没发消息）一律保留，不删除、不并入新建；
+    //   2. 同一模式里其余没有工作区文件的空草稿顺手回收，只留准备复用的那一条；
+    //   3. 该模式已有「空且工作区无文件」的草稿时，直接复用它并返回，不再堆多条；没有才新建；
+    //   4. 运行中的会话绝不回收；其它模式与已有消息的会话不受影响。
+    // 先确定准备复用的空草稿：只复用「工作区无文件」的空草稿；带落盘文件的草稿保留但
+    // 不并入新建。把它作为 keepId 交给回收逻辑保留下来。
+    const reusable: Conversation | null = this.findLatestReusableEmptyDraft(normalizedMode)
+    const prunedDraftIds: string[] = this.pruneEmptyDraftsForMode(
+      normalizedMode,
+      reusable !== null ? reusable.id : ''
+    )
+    for (const removedId of prunedDraftIds) {
+      this.emit({ type: 'conversation:deleted', conversationId: removedId })
+    }
+    if (prunedDraftIds.length > 0) {
+      await this.persist()
+    }
+    if (reusable !== null) {
+      // 复用已有空草稿：不新建、不重复 emit conversation:created；把会话本身返回给调用方
+      // （ui-shell 直接以返回值为准切到这条会话）。
+      return SessionManager.toDto(reusable)
+    }
     const conv: Conversation = Conversation.create(agentId, '', normalizedMode)
     this.conversations.push(conv)
     await this.persist()
     const dto: ConversationDto = SessionManager.toDto(conv)
     this.emit({ type: 'conversation:created', conversation: dto })
     return dto
+  }
+
+  /** 空草稿归组键：按模式（chat/work/interactive）区分，同一模式只保留一条空的新对话。 */
+  private static draftModeKey(conv: Conversation): string {
+    if (conv.mode === Constants.MODE_WORK) {
+      return Constants.MODE_WORK
+    }
+    if (conv.mode === Constants.MODE_INTERACTIVE) {
+      return Constants.MODE_INTERACTIVE
+    }
+    return Constants.MODE_CHAT
+  }
+
+  /**
+   * 会话工作区里是否已有落盘条目（用于保护「空对话」：空对话也可能带着用户刚分享/拍照
+   * 落进来的文件）。聊天模式没有沙箱工作区，恒为 false；工作/交互模式看工作区根目录。
+   * 与 hmos 的 conversationWorkspaceHasFiles 同口径：只认工作/交互模式，目录里有条目即保护。
+   */
+  private conversationWorkspaceHasFiles(conv: Conversation): boolean {
+    if (conv.mode !== Constants.MODE_WORK && conv.mode !== Constants.MODE_INTERACTIVE) {
+      return false
+    }
+    try {
+      // 自定义工作区：启动清理发生在 WFS 注册会话级覆盖之前，直接按会话元数据里的绝对路径判断，
+      // 避免把「自定义目录里已有文件」的空草稿误判成无文件。
+      if (conv.workspacePath !== '') {
+        return fs.existsSync(conv.workspacePath) && fs.readdirSync(conv.workspacePath).length > 0
+      }
+      return WorkFileService.workspaceRootHasEntries(this.ctx(), conv.id)
+    } catch {
+      // 读目录失败时保守按「有文件」保护，避免误删用户已落盘的草稿。
+      return true
+    }
+  }
+
+  /** 目标模式下最近一条可直接复用的空草稿：还没有消息，且工作区没有落盘文件。 */
+  private findLatestReusableEmptyDraft(modeKey: string): Conversation | null {
+    let latest: Conversation | null = null
+    for (const c of this.conversations) {
+      if (SessionManager.draftModeKey(c) !== modeKey || c.messages.length > 0) {
+        continue
+      }
+      if (this.conversationWorkspaceHasFiles(c)) {
+        continue
+      }
+      if (latest === null || c.createdAt > latest.createdAt) {
+        latest = c
+      }
+    }
+    return latest
+  }
+
+  /** 会话是否正在运行（运行中的会话即使为空也不回收）。 */
+  private isRunning(id: string): boolean {
+    const handle: RunHandle | undefined = this.runs.get(id)
+    return handle !== undefined && handle.busy
+  }
+
+  /**
+   * 同一模式下只保留一条空的新对话：清掉其余没有工作区文件的空草稿。
+   * keepId 指定的空草稿保留（调用方准备复用它）；带工作区文件的空草稿一律不删；
+   * 正在运行的会话不删。返回被回收的会话 id。
+   */
+  private pruneEmptyDraftsForMode(modeKey: string, keepId: string): string[] {
+    const next: Conversation[] = []
+    const removedIds: string[] = []
+    for (const c of this.conversations) {
+      if (
+        SessionManager.draftModeKey(c) !== modeKey ||
+        c.messages.length > 0 ||
+        c.id === keepId ||
+        this.isRunning(c.id) ||
+        this.conversationWorkspaceHasFiles(c)
+      ) {
+        next.push(c)
+        continue
+      }
+      removedIds.push(c.id)
+    }
+    if (removedIds.length > 0) {
+      this.conversations = next
+      for (const id of removedIds) {
+        CommandService.releaseConversation(id)
+        ApprovalReviewService.release(id)
+        try {
+          WorkFileService.deleteWorkspace(this.ctx(), id)
+        } catch {
+          // 工作区清理失败不阻塞空草稿回收
+        }
+      }
+    }
+    return removedIds
+  }
+
+  /**
+   * 启动时清理旧版本遗留的重复空草稿：每个模式只保留最新一条（带落盘文件的空草稿
+   * 不在此列，一律保留），其余没有工作区文件的空草稿回收。返回被回收的会话 id。
+   */
+  private pruneStaleEmptyDrafts(): string[] {
+    const latestByMode: Map<string, Conversation> = new Map()
+    for (const c of this.conversations) {
+      if (c.messages.length > 0) {
+        continue
+      }
+      const key: string = SessionManager.draftModeKey(c)
+      const kept: Conversation | undefined = latestByMode.get(key)
+      if (kept === undefined || c.createdAt > kept.createdAt) {
+        latestByMode.set(key, c)
+      }
+    }
+    const removedIds: string[] = []
+    latestByMode.forEach((kept: Conversation, key: string): void => {
+      const ids: string[] = this.pruneEmptyDraftsForMode(key, kept.id)
+      for (const id of ids) {
+        removedIds.push(id)
+      }
+    })
+    return removedIds
   }
 
   async deleteConversation(id: string): Promise<void> {
@@ -1714,60 +1896,132 @@ export class SessionManager {
             break
           }
 
-          // 串行执行工具（与鸿蒙侧默认行为一致：同一轮的调用按序执行，结果回填到同一批记录）
+          // 工具调度（对齐 hmos 8.0）：连续只读安全工具（文件类只读 + 经 ShellCommandPolicy
+          // 静态确认只读的 run_command + 并行安全工具 subagent）在当前组内有界并发
+          // （上限 WORK_MAX_PARALLEL_TOOLS）；写入/不确定命令逐个串行执行。
+          // 工具结果、tool:started/tool:finished 事件与 call 字段回填都保持模型顺序；
           // 工具产出的图片不能塞进 tool 结果（协议只收文本），先收集，执行完统一追加为
-          // 紧随工具结果之后的 user 多模态消息。此前这里直接丢弃 imageDataUrl，导致
-          // view_image 显示“成功”但模型从未收到像素（静默失败）。
+          // 紧随工具结果之后的 user 多模态消息（appendToolImageMessages）。
           const imageAttachments: ToolImageAttachment[] = []
-          for (const call of turn.toolCalls) {
+          const parallelFlags: boolean[] = turn.toolCalls.map((call: ToolCallRecord): boolean =>
+            SessionManager.isParallelizableToolCall(call)
+          )
+          const groups: ScheduledGroup[] = ToolScheduler.schedule(
+            parallelFlags,
+            Constants.WORK_MAX_PARALLEL_TOOLS,
+            Constants.WORK_ALLOW_PARALLEL_TOOLS
+          )
+          for (const group of groups) {
             if (handle.abort.aborted) {
               break
             }
-            // 真正开始执行前打上 started 标记并推一次：工具行右端据此从「等待中…」
-            // 变成「执行中…」（原版 stepStatusLabel 的判据，这里分批推同一批记录）
-            call.preparing = false
-            call.started = true
-            this.emit({
-              type: 'tool:started',
-              conversationId: conv.id,
-              messageId: targetMsg.id,
-              call: SessionManager.toToolDto(call)
-            })
-            // 真实计时：工具行右端要显示耗时（原版 WorkStepFormat.formatDuration 的口径），
-            // 之前这里写死 0，界面上的耗时永远是「0ms」
-            const toolStartedAt: number = Date.now()
-            const outcome = await WorkToolRunner.execute(
-              ctx as never,
-              conv.id,
-              call.name,
-              call.argsJson,
-              handle.abort
+            const groupCalls: ToolCallRecord[] = turn.toolCalls.slice(
+              group.start,
+              group.start + group.count
             )
-            call.result = outcome.ok ? outcome.output : outcome.output
-            call.isError = !outcome.ok
-            call.durationMs = Date.now() - toolStartedAt
-            call.timeout = outcome.timeout
-            call.cancelled = outcome.cancelled
-            call.schemaError = outcome.schemaError
-            if (outcome.meta !== '') {
-              call.meta = outcome.meta
+            if (group.parallel) {
+              // 并行组：先按模型顺序给整组打上「执行中」并推事件（工具行从「等待中…」
+              // 变成「执行中…」），再经有界滚动池并发执行；完成结果先暂存，组内全部
+              // 结束后再按模型顺序回填 call 字段、收集图片并推 tool:finished。
+              for (const call of groupCalls) {
+                call.preparing = false
+                call.started = true
+                this.emit({
+                  type: 'tool:started',
+                  conversationId: conv.id,
+                  messageId: targetMsg.id,
+                  call: SessionManager.toToolDto(call)
+                })
+              }
+              const settled: Array<{ outcome: ToolExecResult; startedAt: number } | null> =
+                new Array(groupCalls.length).fill(null)
+              let nextIndex: number = 0
+              const poolSize: number = ToolScheduler.poolSize(
+                group,
+                Constants.WORK_MAX_PARALLEL_TOOLS
+              )
+              const worker = async (): Promise<void> => {
+                while (true) {
+                  const idx: number = nextIndex
+                  nextIndex++
+                  if (idx >= groupCalls.length) {
+                    return
+                  }
+                  const call: ToolCallRecord = groupCalls[idx]
+                  // 真实计时：工具行右端要显示耗时（原版 WorkStepFormat.formatDuration 的口径）
+                  const toolStartedAt: number = Date.now()
+                  try {
+                    const outcome: ToolExecResult = await WorkToolRunner.execute(
+                      ctx as never,
+                      conv.id,
+                      call.name,
+                      call.argsJson,
+                      handle.abort
+                    )
+                    settled[idx] = { outcome, startedAt: toolStartedAt }
+                  } catch (e) {
+                    // 与 hmos 一致：并行路径里单次执行的意外异常落成该调用的错误结果，
+                    // 不让整组 Promise.all 拒绝而丢掉其它已执行调用的结果。
+                    const outcome: ToolExecResult = new ToolExecResult()
+                    outcome.ok = false
+                    outcome.output = 'ERROR: ' + ((e as Error)?.message ?? String(e))
+                    settled[idx] = { outcome, startedAt: toolStartedAt }
+                  }
+                }
+              }
+              const workers: Array<Promise<void>> = []
+              for (let w: number = 0; w < poolSize; w++) {
+                workers.push(worker())
+              }
+              await Promise.all(workers)
+              for (let idx: number = 0; idx < groupCalls.length; idx++) {
+                const call: ToolCallRecord = groupCalls[idx]
+                const done = settled[idx]
+                if (done === null || done === undefined) {
+                  // 防御：worker 正常会跑满整组；未落定调用留给收尾按「被打断」处理
+                  continue
+                }
+                SessionManager.applyToolOutcome(call, done.outcome, done.startedAt, imageAttachments, WorkFileService.workspaceRoot(ctx, conv.id))
+                this.emit({
+                  type: 'tool:finished',
+                  conversationId: conv.id,
+                  messageId: targetMsg.id,
+                  call: SessionManager.toToolDto(call)
+                })
+                // 工作区可能已被工具改写
+                this.emit({ type: 'workspace:changed', conversationId: conv.id })
+              }
+            } else {
+              const call: ToolCallRecord = groupCalls[0]
+              // 真正开始执行前打上 started 标记并推一次：工具行右端据此从「等待中…」
+              // 变成「执行中…」（原版 stepStatusLabel 的判据）
+              call.preparing = false
+              call.started = true
+              this.emit({
+                type: 'tool:started',
+                conversationId: conv.id,
+                messageId: targetMsg.id,
+                call: SessionManager.toToolDto(call)
+              })
+              // 真实计时：工具行右端要显示耗时（原版 WorkStepFormat.formatDuration 的口径）
+              const toolStartedAt: number = Date.now()
+              const outcome: ToolExecResult = await WorkToolRunner.execute(
+                ctx as never,
+                conv.id,
+                call.name,
+                call.argsJson,
+                handle.abort
+              )
+              SessionManager.applyToolOutcome(call, outcome, toolStartedAt, imageAttachments, WorkFileService.workspaceRoot(ctx, conv.id))
+              this.emit({
+                type: 'tool:finished',
+                conversationId: conv.id,
+                messageId: targetMsg.id,
+                call: SessionManager.toToolDto(call)
+              })
+              // 工作区可能已被工具改写
+              this.emit({ type: 'workspace:changed', conversationId: conv.id })
             }
-            if (outcome.imageDataUrl !== '') {
-              const attachment: ToolImageAttachment = new ToolImageAttachment()
-              attachment.toolName = call.name
-              attachment.argsJson = call.argsJson
-              attachment.imageDataUrl = outcome.imageDataUrl
-              attachment.note = outcome.output
-              imageAttachments.push(attachment)
-            }
-            this.emit({
-              type: 'tool:finished',
-              conversationId: conv.id,
-              messageId: targetMsg.id,
-              call: SessionManager.toToolDto(call)
-            })
-            // 工作区可能已被工具改写
-            this.emit({ type: 'workspace:changed', conversationId: conv.id })
           }
 
           // 图片必须放在工具结果之后、下一轮请求之前：三种协议的构建器会把这条
@@ -1913,6 +2167,111 @@ export class SessionManager {
     }
   }
 
+  // 工具调用能否进入「连续只读/并行安全」并发组：文件类只读工具、并行安全工具(subagent)，
+  // 以及经静态判定确认只读的 shell 命令（对齐 hmos isParallelizableToolCall / Codex 只读分类）。
+  private static isParallelizableToolCall(call: ToolCallRecord): boolean {
+    if (WorkFileService.isReadOnlyTool(call.name)) {
+      return true
+    }
+    if (Constants.WORK_ALLOW_PARALLEL_SUBAGENTS && WorkFileService.isParallelSafeTool(call.name)) {
+      return true
+    }
+    if (call.name === RUN_COMMAND_TOOL_NAME) {
+      return ShellCommandPolicy.isReadOnly(SessionManager.shellCommandOf(call.argsJson))
+    }
+    return false
+  }
+
+  // 从 shell 工具调用参数里取命令正文；解析失败返回空串（按写入处理，串行执行）。
+  private static shellCommandOf(argsJson: string): string {
+    if (argsJson === '') {
+      return ''
+    }
+    try {
+      const parsed: unknown = JSON.parse(argsJson)
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+        const command: unknown = (parsed as Record<string, unknown>)['command']
+        if (typeof command === 'string') {
+          return command
+        }
+      }
+    } catch {
+      return ''
+    }
+    return ''
+  }
+
+  // 把工具执行结果回填进调用记录（结果/状态/耗时/meta），并把图片收集成循环附件。
+  // 串行与并行两条执行路径共用，保证字段口径一致。
+  private static applyToolOutcome(
+    call: ToolCallRecord,
+    outcome: ToolExecResult,
+    toolStartedAt: number,
+    imageAttachments: ToolImageAttachment[],
+    root: string
+  ): void {
+    // 技能正文是专家工作流，按独立的技能预算送回（load_skill 36k，其余通用 12k）；
+    // 超过上限的全文先落工作区 .spill/，再以头尾节选 + 定位提示替代中段（对齐 hmos applyToolResult）。
+    const resultLimit: number = SkillRuntime.resultLimit(call.name)
+    if (outcome.output.length > resultLimit) {
+      const spillRel: string = SpillStore.save(root, call.name, outcome.output)
+      const headLen: number = Constants.WORK_SPILL_HEAD_CHARS
+      const tailLen: number = Math.min(
+        Constants.WORK_SPILL_TAIL_CHARS,
+        Math.max(0, outcome.output.length - headLen)
+      )
+      const head: string = outcome.output.substring(0, headLen)
+      const tail: string = tailLen > 0 ? outcome.output.substring(outcome.output.length - tailLen) : ''
+      const omitted: number = outcome.output.length - headLen - tailLen
+      const locator: string = spillRel !== ''
+        ? '完整结果已保存到工作区 ' + spillRel + ', 需要原文用 read_file 读取'
+        : '完整结果暂存失败, 请用 search_files/parse_document 从源文件重新获取'
+      call.result =
+        head + '\n\n...(中段省略 ' + omitted.toString() + ' 字符；' + locator + ')...\n\n' + tail
+    } else {
+      call.result = outcome.output
+    }
+    call.isError = !outcome.ok
+    call.durationMs = Date.now() - toolStartedAt
+    call.timeout = outcome.timeout
+    call.cancelled = outcome.cancelled
+    call.schemaError = outcome.schemaError
+    if (outcome.meta !== '') {
+      call.meta = outcome.meta
+    }
+    SessionManager.appendExecImage(imageAttachments, call.name, call.argsJson, outcome)
+  }
+
+  // 把工具执行结果里的图片转成循环附件（原始字节、公网 URL、file_id 优先，data URL 兼容插件旧形态）。
+  // 对应 hmos 8.0 的 ToolImageAttachment 新字段；appendToolImageMessages 仍统一负责追加。
+  private static appendExecImage(
+    imageAtts: ToolImageAttachment[],
+    toolName: string,
+    argsJson: string,
+    exec: ToolExecResult
+  ): void {
+    if (
+      exec.imageDataUrl === '' &&
+      (exec.imageBytes === null || exec.imageBytes === undefined) &&
+      exec.imageUrl === '' &&
+      exec.imageFileId === ''
+    ) {
+      return
+    }
+    const attachment: ToolImageAttachment = new ToolImageAttachment()
+    attachment.toolName = toolName
+    attachment.argsJson = argsJson
+    attachment.imageDataUrl = exec.imageDataUrl
+    attachment.imageBytes = exec.imageBytes
+    attachment.imageMime = exec.imageMime
+    attachment.imageName = exec.imageName
+    attachment.imageUrl = exec.imageUrl
+    attachment.imageFileId = exec.imageFileId
+    // 工具输出的摘要（通常已含路径与尺寸），拼进图片消息的说明文字
+    attachment.note = exec.output
+    imageAtts.push(attachment)
+  }
+
   /**
    * 上下文预算管理（移植原版 ChatViewModel.compactWorkHistoryIfNeeded, 3021-3081）。
    *
@@ -1952,6 +2311,9 @@ export class SessionManager {
     }
     // 第二级：前缀复用式摘要压缩
     let compacted: boolean = false
+    // 摘要/原始要求是压缩后的骨架；仍超预算时先从保留的最近历史中最旧处丢，
+    // 不能沿用 index=1 把刚生成的状态摘要第一个删掉（对齐 hmos 8.0）。
+    let fallbackTrimStart: number = 1
     if (oldEnd > 1) {
       let summary: string = ''
       try {
@@ -1973,18 +2335,50 @@ export class SessionManager {
         summary = ''
       }
       if (!env.abort.aborted && summary.trim() !== '') {
-        const rebuilt: LoopMessage[] = ContextBudget.rebuildWithSummary(
-          messages,
-          oldEnd,
-          ContextBudget.truncateSummary(summary.trim()),
-          // 重建出来的系统提示词必须与主循环逐字节一致（含个性化指令段），
-          // 否则压缩后的前缀与压缩请求的前缀对不上，缓存全作废。
-          PersonalInstructionPrompt.appendSection(
-            AgentLoopService.buildWorkSystemPromptFor(mode, env.tierId),
-            env.personalSection
-          ),
-          LOOP_HEAD_FACTORY
+        const trimmedSummary: string = ContextBudget.truncateSummary(summary.trim())
+        const kept: LoopMessage[] = messages.slice(oldEnd)
+        // 摘要由模型改写，可能漏掉早期约束。额外保留压缩前的真实用户消息原话，
+        // 与 Codex 压缩后保留 user message 的做法一致；运行时快照/项目指令/工具图片不进入这里。
+        const oldUserTexts: string[] = []
+        for (let k: number = 1; k < oldEnd; k++) {
+          const oldMsg: LoopMessage = messages[k]
+          if (oldMsg.role === 'user' && !SessionManager.loopMessageHasImage(oldMsg)) {
+            oldUserTexts.push(oldMsg.content)
+          }
+        }
+        const retained: RetainedUserRequirement[] = CompactionRetention.select(
+          oldUserTexts,
+          Constants.WORK_COMPACT_RETAIN_USER_MAX_CHARS,
+          Constants.WORK_COMPACT_RETAIN_PER_MESSAGE_CHARS
         )
+        const rebuilt: LoopMessage[] = []
+        rebuilt.push(
+          LOOP_HEAD_FACTORY.system(
+            // 重建出来的系统提示词必须与主循环逐字节一致（含个性化指令段），
+            // 否则压缩后的前缀与压缩请求的前缀对不上，缓存全作废。
+            PersonalInstructionPrompt.appendSection(
+              AgentLoopService.buildWorkSystemPromptFor(mode, env.tierId),
+              env.personalSection
+            )
+          )
+        )
+        rebuilt.push(
+          LOOP_HEAD_FACTORY.user(
+            '【上下文压缩】以下为此前 ' + (oldEnd - 1).toString() +
+            ' 条执行历史的状态摘要, 请基于它继续任务；后续附带的原始用户消息优先于摘要中的改写:\n' +
+            trimmedSummary
+          )
+        )
+        if (retained.length > 0) {
+          rebuilt.push(LOOP_HEAD_FACTORY.user(CompactionRetention.PREAMBLE))
+          for (let k: number = 0; k < retained.length; k++) {
+            rebuilt.push(LOOP_HEAD_FACTORY.user(retained[k].content))
+          }
+        }
+        for (let k: number = 0; k < kept.length; k++) {
+          rebuilt.push(kept[k])
+        }
+        fallbackTrimStart = rebuilt.length - kept.length
         // 就地替换（而不是把 messages 重新赋值）：messages 被 callbacks 与外层闭包共享，
         // 换掉引用会让压缩结果对后续轮次不可见
         messages.splice(0, messages.length)
@@ -1997,8 +2391,20 @@ export class SessionManager {
         this.dropThinkingSignatures(messages)
       }
     }
-    // 第三级：压缩后（或压缩失败时）仍超预算 → 从最旧处整条丢弃
-    if (ContextBudget.dropOldestUntilUnderBudget(messages, anchor) > 0) {
+    // 第三级：压缩后（或压缩失败时）仍超预算 → 从最旧处整条丢弃（兜底，损失最大）。
+    // 优先丢较早的过程消息（fallbackTrimStart 起的保留尾部），不先删摘要与保留的用户原话；
+    // 只有尾部过程消息都丢完仍超限时才会轮到摘要/原话（对齐 hmos 8.0 fallbackTrimStart）。
+    let droppedByTrim: number = 0
+    while (
+      ContextBudget.estimateTokens(ContextBudget.messagesChars(messages), anchor.tokens, anchor.chars) >=
+        ContextBudget.threshold() &&
+      messages.length > 2
+    ) {
+      const dropAt: number = fallbackTrimStart < messages.length ? fallbackTrimStart : 1
+      messages.splice(dropAt, 1)
+      droppedByTrim++
+    }
+    if (droppedByTrim > 0) {
       compacted = true
       this.dropThinkingSignatures(messages)
     }
@@ -2010,6 +2416,33 @@ export class SessionManager {
     anchor.tokens = 0
     anchor.chars = 0
     return notes
+  }
+
+  // 循环消息是否携带图片载荷（工具注入的视觉消息不是用户原话，不进入压缩保留）。
+  // 兼容旧结构（只有 imageDataUrl）与 8.0 新字段（imageBytes/imageUrl/imageFileId）。
+  private static loopMessageHasImage(m: LoopMessage): boolean {
+    if (m.imageDataUrl !== '') {
+      return true
+    }
+    const raw = m as unknown as {
+      hasImage?: () => boolean
+      imageBytes?: ArrayBuffer | null
+      imageUrl?: string
+      imageFileId?: string
+    }
+    if (typeof raw.hasImage === 'function' && raw.hasImage()) {
+      return true
+    }
+    if (raw.imageBytes !== null && raw.imageBytes !== undefined) {
+      return true
+    }
+    if (typeof raw.imageUrl === 'string' && raw.imageUrl !== '') {
+      return true
+    }
+    if (typeof raw.imageFileId === 'string' && raw.imageFileId !== '') {
+      return true
+    }
+    return false
   }
 
   /**
@@ -2086,11 +2519,20 @@ export class SessionManager {
     // renderList 在空清单时返回「(无提醒)」而不是空串 —— 与原版一致，
     // 于是 <session_schedules> 段落总是存在（没有提醒时显式告诉模型"没有"）
     const scheduleText: string = ScheduleService.renderList(ScheduleService.list(root))
-    // 工作区项目指令（AGENTS.md / CLAUDE.md / GUNCAT.md）：只在有文件时产出这一段，
-    // 没有时为空串 → 快照里整段省略，也就不会因为「多了一行空段」而破坏相邻轮的字节一致性。
-    const instructionsText: string = WorkspaceInstructionsService.render(root).section
+    // 项目指令（AGENTS.md / CLAUDE.md / GUNCAT.md，优先级最高的有效文件）独立成 user 消息，
+    // 只在正文/来源变化时追加；不放进每次文件树变化的快照里，否则 24KB 约定会随文件树
+    // 反复复制进上下文（对齐 hmos 8.0 appendRuntimeSnapshotIfNeeded / findLastProjectInstructions）。
+    const projectInstructions: string = WorkFileService.loadProjectInstructions(ctx, convId)
+    if (
+      projectInstructions !== '' &&
+      projectInstructions !== AgentLoopService.findLastProjectInstructions(messages)
+    ) {
+      messages.push(LoopMessage.user(projectInstructions))
+    }
+    // 运行时快照仍按原有逻辑追加（今天日期 + 文件树 + 任务清单 + 自主目标 + 定时提醒），
+    // 与历史里最后一条快照逐字节比对，只有真的变了才追加。项目指令已独立成消息，不再塞进快照。
     const snapshot: string = AgentLoopService.buildRuntimeSnapshot(
-      tree, todoText, goalText, scheduleText, instructionsText)
+      tree, todoText, goalText, scheduleText)
     if (LoopDecisions.shouldAppendSnapshot(AgentLoopService.findLastSnapshot(messages), snapshot)) {
       messages.push(LoopMessage.user(snapshot))
     }
@@ -2250,7 +2692,7 @@ export class SessionManager {
       path: item.path,
       isDirectory: item.isDir,
       size: item.size,
-      modifiedAt: 0
+      modifiedAt: item.mtime > 0 ? item.mtime * 1000 : 0
     }))
   }
 
@@ -2274,7 +2716,7 @@ export class SessionManager {
       path: item.path,
       isDirectory: item.isDir,
       size: item.size,
-      modifiedAt: 0
+      modifiedAt: item.mtime > 0 ? item.mtime * 1000 : 0
     }))
   }
 

@@ -15,9 +15,9 @@
 ![targetSdk](https://img.shields.io/badge/targetSdk-28-blue)
 ![React](https://img.shields.io/badge/React-19-blue)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue)
-![version](https://img.shields.io/badge/version-7.3.0-blue)
-![tools](https://img.shields.io/badge/%E5%86%85%E7%BD%AE%E5%B7%A5%E5%85%B7-45-informational)
-![skills](https://img.shields.io/badge/%E6%8A%80%E8%83%BD-37-informational)
+![version](https://img.shields.io/badge/version-8.0.0-blue)
+![tools](https://img.shields.io/badge/%E5%86%85%E7%BD%AE%E5%B7%A5%E5%85%B7-51-informational)
+![skills](https://img.shields.io/badge/%E6%8A%80%E8%83%BD-47-informational)
 [![license](https://img.shields.io/badge/license-GPL--3.0--NC-red)](LICENSE)
 
 | 对话                                  | 会话抽屉                                    | 工作区                                       |
@@ -72,7 +72,7 @@ POSIX 用户态，因此做了以下替换（详见 [docs/ANDROID.md](docs/ANDRO
 
 ## 快速开始（安装）
 
-1. 从 `release/Guncat-Work-7.3.0-android.apk` 安装（arm64，Android 9+；导出到系统「下载」需 Android 10+；需要允许「安装未知来源应用」）。
+1. 从 `release/Guncat-Work-8.0.0-android.apk` 安装（arm64，Android 9+；导出到系统「下载」需 Android 10+；需要允许「安装未知来源应用」）。
    首次启动会解压内置终端（约 254MB，几十秒到几分钟），状态可在「设置 → 终端命令执行」查看。
 2. 打开后进入「设置 → 接入方式」，填 Base URL、API Key、模型名，保存。
    - 支持 OpenAI Completions（`/chat/completions`）、OpenAI Responses（`/responses`）、
@@ -143,7 +143,8 @@ npm run dev:android   # http://127.0.0.1:5174
   `Pillow`、`lxml`、`openpyxl`、`python-docx`、`python-pptx`、`requests`、
   `beautifulsoup4`、`sympy`、`xlrd`、`XlsxWriter`、`PyYAML`、`reportlab`、`pypdf`、
   `qrcode`、`jinja2`、`markdown`、`tqdm`、`psutil`、`pycryptodomex`（含 `Crypto`
-  兼容层）等，装好即可 `import`，不需要联网。matplotlib 会通过 `sitecustomize`
+  兼容层）等，另随包 **Office Studio 引擎 `guncat_office`**（PPT/Word/Excel 设计引擎，含原生动画、
+  Morph、出版物级版式、预览与 QA），装好即可 `import`，不需要联网。matplotlib 会通过 `sitecustomize`
   自动注册系统中文字体，`plt.title("中文")` 直接可读；完整清单见
   `scripts/python-preset-packages.txt`（纯 Python）与 `scripts/termux-toolchain-packages.txt`、
   `scripts/termux-tur-packages.txt`（原生扩展）。
@@ -171,7 +172,17 @@ targetSdk ≥ 29 的应用执行私有目录里的文件（Termux 官方也一�
 | 能力                                     | Android 状态                                                                                                                             |
 | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | 三协议流式对话 / 深度思考 / 联网搜索                  | ✅                                                                                                                                      |
-| 工作模式 Agent Loop、45 个工具、技能库             | ✅（命令类工具走内置 Linux 终端）                                                                                                                   |
+| 工作模式 Agent Loop、51 个工具、47 支技能库          | ✅（命令类工具走内置 Linux 终端；Skills v2 + 随包 `guncat_office` Office Studio）                                                                       |
+| 技能体系 Skills v2（47 支）                       | ✅ `resources/skills` 平铺；`list_skills` / `load_skill` 按需加载、`extract_skill_assets` 释放脚本模板到 `.skills/`；技能正文自动附 Android 工具映射（`run_python`/`shell` → `run_command` + `python3`） |
+| Office Studio（PPT / Word / Excel 设计引擎）       | ✅ 随包 `guncat_office` 注入内置 Python；支持原生动画/Morph、出版物级 Word/Excel、预览与 QA；旧 `write_*` 保留兼容                                          |
+| 图片输入 Files API + 网络 URL 直传                 | ✅ DeepSeek 官方端点优先 `file_id`、旧历史图片一次性迁移并持久化；`view_image` 支持 `url`；失败/其他端点回退 Base64；三协议（Completions / Responses / Anthropic）       |
+| 工作模式产物选择与收尾                              | ✅ `select_artifacts` 由模型交付前选定产物卡片文件；不再强制 mermaid 导图和「自检报告」                                                                     |
+| 交互模式「一句话总结」                              | ✅ 界面末尾固定显示 `Summary` 一句话总结卡（模型漏写时自动摘句兜底）；图表/卡片排版功能修补；保留 Android 原视觉风格                                                     |
+| AI生成标识（默认关闭）与合规许可                     | ✅ 设置 → 系统：开关默认关；打开后界面角标、复制、Word/PPT/Excel/SVG/PNG/ZIP 显式+隐式标识；Python 产物同开关；「合规与许可」页可读随包许可证                                |
+| 更新日志 / 配置指引 / 合规与许可                     | ✅ 设置 → 系统：更新日志（全部 Android 正式版，固定新→旧顺序）；模型配置右上角 DeepSeek 配置指引（五步 + 截图 + 打开平台）                                          |
+| 文件管理                                     | ✅ 侧栏入口：历史对话工作区列表（全部/工作/交互/聊天筛选、排序）、逐层浏览、文本 128KB/图片预览、导出分享、重命名删除上传新建文件夹                                          |
+| 会话管理                                     | ✅ 同一模式只保留一条空草稿；启动回收旧空草稿（带落盘文件的保留）；运行中的会话不回收                                                                        |
+| 只读命令并发 / 压缩保留原话 / 项目指令自动载入      | ✅ 只读 shell 与只读文件工具最多 4 并发；摘要超限逐条丢旧历史重试；压缩保留用户原话（16k/6k）；根 `AGENTS.md` 等自动载入（96KB/24k 上限）                                  |
 | 交互模式界面渲染                               | ✅                                                                                                                                      |
 | 交互模式「能力调度」九档提示词                        | ✅ 轻简 / 效率 / 专家 / 经典 / 论文转换 / 法律检索 / 深度研究 / 信息筛滤 / LLM评估；只影响交互模式，切档下一任务生效                                                                         |
 | 个性化指令（长期偏好，按生效范围自动拼进系统提示词）           | ✅ 设置 →「能力」→「个性化指令」；多选交互模式 / 工作模式 / 各聊天引擎，Markdown 预览开关，正文以 `personal-instruction` 标签追加在提示词末尾（前缀不变）                                                                  |

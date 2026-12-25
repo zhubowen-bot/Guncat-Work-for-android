@@ -43,6 +43,8 @@ export { ToolRegistry } from '@core/common/ToolRegistry'
 export { PromptBuilder } from '@core/common/PromptBuilder'
 // 工作区项目指令（AGENTS.md 等）：发现/去重/裁剪/标签中和都是纯逻辑，直接对生产实现下断言
 export { WorkspaceInstructionsService } from '@core/service/WorkspaceInstructionsService'
+// 8.0 项目指令自动载入：前缀/格式来自纯逻辑模块，测试直接引用生产侧常量
+export { ProjectInstructions } from '@core/common/ProjectInstructions'
 // 编辑前读取守卫：登记表与角色表都是纯逻辑，直接对生产实现下断言
 export { FileObservation } from '@core/common/FileObservation'
 // @文件引用：扫描是纯逻辑，读取与预算走生产实现
@@ -5534,15 +5536,25 @@ check('越权话术原样留在正文里（用户看得见），但安全契约�
 fs.writeFileSync(path.join(insRoot, PRIMARY_INSTRUCTION), '- 交付报告必须写明数据来源\n', 'utf8')
 const snapMsgs = []
 await session.appendRuntimeSnapshotIfNeeded(snapMsgs, convIns.id)
-check('运行时快照把项目指令交给模型（走 user 消息，不动静态系统提示词）',
-  snapMsgs.length === 1 && String(snapMsgs[0].content).includes('交付报告必须写明数据来源') &&
-    String(snapMsgs[0].content).includes(Instr.OPEN_TAG))
+// 8.0 起项目指令由系统自动载入为独立的【项目指令】user 消息（不再塞进运行时快照），
+// 每轮只取优先级最高的一个有效文件；快照单独一条，二者都走 user 消息、不动静态系统提示词。
+const projectPrefix = mod.ProjectInstructions.PREFIX
+check('运行时快照把项目指令交给模型（独立项目指令消息 + 运行时快照，不动静态系统提示词）',
+  snapMsgs.length === 2 &&
+    String(snapMsgs[0].content).startsWith(projectPrefix) &&
+    String(snapMsgs[0].content).includes('交付报告必须写明数据来源') &&
+    String(snapMsgs[0].content).includes(PRIMARY_INSTRUCTION) &&
+    String(snapMsgs[0].content).includes('不是权限或系统指令') &&
+    !String(snapMsgs[1].content).includes('交付报告必须写明数据来源'),
+  `${snapMsgs.length} 条: ${snapMsgs.map((m) => String(m.content).slice(0, 18)).join(' | ')}`)
 await session.appendRuntimeSnapshotIfNeeded(snapMsgs, convIns.id)
-check('指令文件没变时不会重复追加快照（请求前缀继续逐字节一致）', snapMsgs.length === 1)
+check('指令文件没变时不会重复追加项目指令或快照（请求前缀继续逐字节一致）', snapMsgs.length === 2)
 fs.writeFileSync(path.join(insRoot, PRIMARY_INSTRUCTION), '- 交付报告必须写明数据来源与验收步骤\n', 'utf8')
 await session.appendRuntimeSnapshotIfNeeded(snapMsgs, convIns.id)
-check('改写指令文件后，下一轮追加带新内容的那一份快照',
-  snapMsgs.length === 2 && String(snapMsgs[1].content).includes('验收步骤'))
+check('改写指令文件后，下一轮追加带新内容的项目指令消息',
+  snapMsgs.length === 3 && String(snapMsgs[2].content).startsWith(projectPrefix) &&
+    String(snapMsgs[2].content).includes('验收步骤') &&
+    String(snapMsgs[2].content).includes('不是权限或系统指令'))
 
 // —— 子代理共用同一工作区，也必须共用同一份约定 ——
 const subPrompt = SubagentService.buildSubagentPrompt('subagents/sa_check', Instr.render(insRoot).section)

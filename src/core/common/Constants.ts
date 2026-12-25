@@ -1,7 +1,7 @@
 export class Constants {
   // App info
   static readonly APP_NAME: string = 'Guncat Work';
-  static readonly APP_VERSION: string = '7.3.0';
+  static readonly APP_VERSION: string = '8.0.0';
 
   // LocalStorage keys (统一存放在 Preferences 中, key 名字符串)
   static readonly LS_KEY_CONVERSATIONS: string = 'guncat_conversations';
@@ -27,6 +27,9 @@ export class Constants {
   static readonly LS_KEY_INTERACTIVE_TIER: string = 'guncat_interactive_tier';
   static readonly LS_KEY_WEB_SEARCH_ENABLED: string = 'guncat_web_search_enabled';
   static readonly LS_KEY_AUTO_READ_ENABLED: string = 'guncat_auto_read_enabled';
+  // AI 生成标识总开关: 默认关闭(升级后也关闭); 打开后才在界面、复制文本和导出产物中
+  // 写入显式/隐式 AI 标识。Python 侧通过环境变量 GUNCAT_AIGC_MARK 读取同一开关。
+  static readonly LS_KEY_AIGC_MARK_ENABLED: string = 'guncat_aigc_mark_enabled';
   // 个性化指令(JSON 数组: 每条含 id/名称/正文/生效范围/更新时间)。
   // 它们是用户长期偏好, 每轮拼在系统提示词末尾, 不进会话存档。
   static readonly LS_KEY_PERSONAL_INSTRUCTIONS: string = 'guncat_personal_instructions';
@@ -90,6 +93,8 @@ export class Constants {
   static readonly WORK_TODO_FILE: string = '.todo.json';
   // view_image 工具可读取的图片字节上限
   static readonly WORK_VIEW_IMAGE_MAX_BYTES: number = 8 * 1024 * 1024;
+  // view_image 直接传网络图片 URL 时的长度上限(DeepSeek 视觉文档限制 8192 字符)
+  static readonly WORK_VIEW_IMAGE_URL_MAX_CHARS: number = 8192;
   // 送进多模态请求的内联图片上限：超过就自动缩到最长边 1600px 再按 JPEG 重编码。
   // 为什么必须压：大图 base64 后请求体可达 10MB+，一旦超时，runTurnWithRetry 会把
   // 同一份图片重复发 5 次，全部卡在传输上（用户报障：image 工具之后一直重试连不上）。
@@ -129,6 +134,11 @@ export class Constants {
   static readonly WORK_COMPACT_KEEP_MESSAGES: number = 12;
   // 上下文压缩摘要的最大字符数
   static readonly WORK_SUMMARY_MAX_CHARS: number = 2400;
+  // 压缩后另行保留的原始用户要求: 单条与合计双限额, 防止摘要漏掉关键约束
+  static readonly WORK_COMPACT_RETAIN_USER_MAX_CHARS: number = 16000;
+  static readonly WORK_COMPACT_RETAIN_PER_MESSAGE_CHARS: number = 6000;
+  // 压缩摘要请求自身遇到上下文超限时, 最多逐条丢弃多少条最旧历史后重试
+  static readonly WORK_COMPACT_OVERFLOW_MAX_DROPS: number = 8;
   // 深度思考条展开时工具结果的最大展示字符数
   static readonly WORK_STEP_DISPLAY_CHARS: number = 500;
   // LLM 请求自动重试次数(429/5xx/网络传输/流提前中断/空响应), 指数退避 500ms→8s+抖动。
@@ -174,10 +184,12 @@ export class Constants {
   static readonly WORK_XLSX_IMPORT_MAX_ROWS: number = 5000;
   static readonly WORK_XLSX_IMPORT_MAX_COLS: number = 100;
   static readonly WORK_XLSX_IMPORT_MAX_BYTES: number = 20 * 1024 * 1024;
-  // 技能文档单文件送回模型的字符上限
-  static readonly WORK_SKILL_MAX_CHARS: number = 20000;
-  // PPT V3 全量 bundle(load_skill("ppt") 一次返回 SKILL.md + 全部 reference)的字符上限
-  static readonly WORK_SKILL_BUNDLE_MAX_CHARS: number = 60000;
+  // 技能单文件送入模型的字符上限：32,000（正文建议 4-16k、SKILL.md 硬上限 22k；可完整容纳最长参考）
+  static readonly WORK_SKILL_MAX_CHARS: number = 32000;
+  // load_skill 结果(正文 + 资源索引 + 头)送回模型的总上限：36,000（主循环与子代理共用；高于通用工具结果上限）
+  static readonly WORK_SKILL_RESULT_MAX_CHARS: number = 36000;
+  // 旧版全量 bundle 兼容上限（v2 起不再使用）
+  static readonly WORK_SKILL_BUNDLE_MAX_CHARS: number = 36000;
   // download_file 单文件下载字节上限
   static readonly WORK_DOWNLOAD_MAX_BYTES: number = 20 * 1024 * 1024;
   // write_svg 的 SVG 源码字符上限
@@ -293,6 +305,12 @@ export class Constants {
   // 项目指令的候选文件名(按优先级, 只认工作区根目录这几个)。放在这里而不是 service 里,
   // 是因为渲染进程只允许引用 @core/common(不能把 node:fs 打进浏览器包), 面板的文案要跟同一份清单。
   static readonly WORK_INSTRUCTION_FILES: string[] = ['AGENTS.md', 'CLAUDE.md', 'GUNCAT.md'];
+  // 每轮只自动载入优先级最高的一个有效文件; 正文字符预算与工具结果上限同级,
+  // 超长部分明确标注并保留 read_file 续读入口。
+  static readonly WORK_INSTRUCTION_MAX_CHARS: number = 24000;
+  static readonly WORK_INSTRUCTION_MAX_BYTES: number = 96 * 1024;
+  // 工作区「产物卡片」显式选择清单的落盘文件名（select_artifacts 也会记录在工具记录 meta 中）
+  static readonly WORK_ARTIFACTS_SELECTION_FILE: string = '.artifacts.json';
   // 编辑前读取守卫的登记表容量上限(条数, 见 common/FileObservation):
   // 超出按最旧登记淘汰, 代价只是那次编辑被拒后重新读一遍, 不会改坏文件。
   static readonly WORK_FS_OBSERVATION_MAX_ENTRIES: number = 2048;

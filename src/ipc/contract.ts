@@ -120,6 +120,24 @@ export const INVOKE = {
    */
   workspaceReadBinary: 'workspace:readBinary',
 
+  /**
+   * 文件管理页（8.0）：浏览 / 预览 / 重命名 / 删除 / 新建文件夹 / 上传 / 打包导出 / 分享。
+   * 与 workspace.* 并存（旧方法与旧测试断言不动）：workspaceManager.* 面向「历史对话工作区」，
+   * 返回真实修改时间、按目录列出、文本预览按 128KB 截断；写操作落在同一份真实工作区目录。
+   */
+  workspaceManagerList: 'workspaceManager:list',
+  workspaceManagerListDir: 'workspaceManager:listDir',
+  workspaceManagerRead: 'workspaceManager:read',
+  workspaceManagerReadBinary: 'workspaceManager:readBinary',
+  workspaceManagerOpenFile: 'workspaceManager:openFile',
+  workspaceManagerReveal: 'workspaceManager:reveal',
+  workspaceManagerRename: 'workspaceManager:rename',
+  workspaceManagerRemove: 'workspaceManager:remove',
+  workspaceManagerCreateFolder: 'workspaceManager:createFolder',
+  workspaceManagerUpload: 'workspaceManager:upload',
+  workspaceManagerExportZip: 'workspaceManager:exportZip',
+  workspaceManagerShare: 'workspaceManager:share',
+
   /** 应用信息 */
   appInfo: 'app:info',
   /**
@@ -530,7 +548,11 @@ export interface WorkspaceRef {
  */
 export interface TransferRequestDto {
   conversationId: string
-  /** 工作区内的相对路径；空串/undefined 表示「打包整个工作区」 */
+  /**
+   * 工作区内的相对路径；空串/undefined 表示「打包整个工作区」。
+   * 目录（文件管理页导出的文件夹）→ 打包成同名 zip；单文件在 AIGC 开启且为文本类时
+   * 使用「带显式标识的副本」的字节（原文件不变）。
+   */
   path?: string
   /** 把某条回答导出为 Word（与 path 互斥） */
   messageId?: string
@@ -595,6 +617,62 @@ export interface WorkspaceInfoDto {
    * 面板据此如实显示「这个目录有没有约定要交给代理」，没有则是空数组。
    */
   instructionFiles: string[]
+}
+
+// ===== 文件管理（workspaceManager.*，对齐鸿蒙 8.0 WorkspaceManagerPage） =====
+
+/** 文件管理主列表的一个「有内容的工作区」条目（对应一条历史对话） */
+export interface WorkspaceManagerSpaceDto {
+  conversationId: string
+  /** 会话原始标题（可能为空串；界面按引擎/模式回退显示，与侧栏同口径） */
+  title: string
+  agentId: string
+  /** 'work' | 'interactive' | 'chat' */
+  mode: string
+  /** 毫秒时间戳 */
+  createdAt: number
+  updatedAt: number
+  /** 工作区根目录修改时间（毫秒） */
+  mtime: number
+  /** 根目录下是否有任意条目（空工作区不进主列表；仅过滤根这一层） */
+  hasEntries: boolean
+  /** 工作区内的文件总数（递归统计，用于卡片信息） */
+  fileCount: number
+  /** 工作区内的文件夹总数（递归统计） */
+  dirCount: number
+}
+
+/** workspaceManager:read 的返回体：文本预览（最多前 128KB） */
+export interface WorkspaceManagerTextDto {
+  text: string
+  /** true = 文件超过 128KB，只返回了前 128KB */
+  truncated: boolean
+  /** 完整文件字节数 */
+  size: number
+  /** 预览上限（字节，固定 128 * 1024） */
+  limit: number
+}
+
+/** 改名 / 删除 / 新建文件夹的结果；ok=false 时 error 是可直接展示的中文原因 */
+export interface WorkspaceManagerResultDto {
+  ok: boolean
+  error?: string
+}
+
+/** workspaceManager:upload 的返回体（与 intake.pickFiles 同形） */
+export interface WorkspaceManagerUploadDto {
+  names: string[]
+  imported: number
+  failed: string[]
+  canceled: boolean
+}
+
+/** workspaceManager:exportZip 的返回体 */
+export interface WorkspaceManagerExportDto {
+  saved: boolean
+  path?: string
+  canceled?: boolean
+  error?: string
 }
 
 // ===== 事件（主进程 → 渲染进程） =====

@@ -37,8 +37,11 @@
 `src/mobile/boot.ts`：
 
 1. `hydrateFs()`：从 IndexedDB 恢复内存文件系统；
-2. `installBundledResources()`：把构建期以 `?raw` 打进包的 `resources/**`（agents.json、提示词、
-   技能库、插件清单）写入 `/guncat/resources`；
+2. `installBundledResources()`：把构建期打进包的 `resources/**` 写入 `/guncat/resources`：
+   非技能文本（agents.json、提示词、插件清单）与技能文本（`resources/skills/**`，扩展名以
+   `SkillRuntime.isTextFile` 为准）用 `import.meta.glob(..., { query: '?raw' })` 内联；技能二进制
+   （png/docx 等）由 `vite.mobile.config.ts` 的虚拟模块 `virtual:guncat-skill-binary` 在 build/dev
+   时读盘转 base64，启动时解码成 `Uint8Array` 写入 memfs。`resources/python/**` 不进 memfs；
 3. `initAppPaths({dataRoot:'/guncat/data', resourcesRoot:'/guncat/resources'})`；
 4. `bindSafeStorage(null)`：Android 版没有系统凭据保险库，设置页会如实显示「明文保存」；
 5. `registerPickerHost()`：把鸿蒙 `picker` 语义接到 HTML 文件选择器；
@@ -220,6 +223,23 @@ Python 三方库按鸿蒙版清单预置，装好即可 `import`，不需要联�
 `lib/python3.14/site-packages/`。`sitecustomize.py` 在解释器启动时挂一个 audithook，
 matplotlib 第一次 import 时自动注册系统的 Noto CJK 字体（`guncat_fonts`），中文标题不会变方块。
 
+**随包 Office Studio（`guncat_office`）**：Office 生成引擎的 12 个纯 Python 模块放在
+`resources/python/guncat_office/`（桌面与 Android 共用这一份源码，随 `resources/` 一起打包）。
+`scripts/add-python-preset.py` 的 `install_local_modules()` 除了 `scripts/python-preset/*.py`
+外，也会把 `resources/python/**/*.py` 按相对路径装进 `lib/python3.14/site-packages/`
+（`guncat_office/__init__.py`、`core.py`、`docx.py`、`docx_preview.py`、`icons.py`、`motion.py`、
+`ppt.py`、`ppt_motion.py`、`ppt_preview.py`、`xlsx.py`、`xlsx_formula.py`、`xlsx_preview.py`）。
+它依赖的 Pillow / lxml / numpy 来自 Termux 原生包，openpyxl / python-docx / python-pptx /
+XlsxWriter 来自 `scripts/python-preset-packages.txt`，均已内置；新增 import 时按
+`scripts/python-preset-packages.txt` 顶部的注释判断归属。
+
+`python scripts/add-python-preset.py` 优先命中 `.tmp/python-wheels` 缓存（36 个包都有缓存时
+不访问 PyPI），再合并进 bootstrap；`--verify` 除检查入口外，还会把 `resources/python/**/*.py`
+与 bootstrap 内的副本逐字节比对。修改 `guncat_office` 或更新 `scripts/python-preset` 后必须重跑
+脚本，否则 `--verify` 会报「内容不一致」。AIGC 隐式标识的生产者/传播者代码在 `guncat_office/core.py`
+中为 Android 包名 `com.guncat.work`（与 `src/core/common/AigcMark.ts` 一致），显隐开关仍由
+`GUNCAT_AIGC_MARK` 环境变量与 `aigc_mark.conf` 控制。
+
 与鸿蒙版唯一没对齐的是 `regex`：它是纯 C 扩展，Termux 主仓库和 TUR 都没有 arm64 包，
 设备上也没有编译器可以现场构建。
 
@@ -286,6 +306,33 @@ I/O 通道，以及引号里、首段不是真实根名的 `/x/` 正则字面量
 
 厂商 ROM（MIUI/EMUI/ColorOS 等）仍可能无视 Android 标准后台策略，需要在系统设置里
 额外允许「自启动 / 后台运行 / 省电策略：无限制」；应用内无法绕过这一层。
+
+### 4.10 技能库（Skills v2）与 Android 工具映射
+
+- 技能来源：`resources/skills/<id>/`（433 个文件、约 9.2MB，与鸿蒙 `rawfile/skills` 逐字节一致），
+  包含 47 个 Agent Skill（`SKILL.md` + `references/` + `scripts/` + `assets/`）。元数据在
+  `src/core/common/SkillCatalog.ts`（由上游 `tooling/skills.py` 生成），运行时纯逻辑在
+  `SkillRuntime.ts`，提示词目录格式在 `SkillDirectoryFormatter.ts`，服务在
+  `src/core/service/WorkSkillService.ts`。
+- 读取：`list_skills` / `load_skill` 走 `WorkSkillService`，内部
+  `context.resourceManager.getRawFileContent('skills/<id>/<file>')`。桌面端直接读
+  `resources/skills/`；Android 端读 memfs `/guncat/resources/skills/`（由
+  `src/mobile/resources.ts` 在启动时写入，文本 raw + 二进制 base64 解码）。因此技能里的 `.py`
+  脚本、`.md` 参考、`.json/.csv/.jsonl/.mplstyle/.html` 模板都能按文本 `load_skill`；
+  `.png/.docx` 二进制不能按文本读，提示先 `extract_skill_assets`。`.jsonl`、`.mplstyle`
+  是 Android 在 `SkillRuntime.isTextFile` 里额外认的两种文本扩展名。
+- 释放：`extract_skill_assets(name)` 调 `WorkSkillService.extract(context, skillId, root)`，
+  用 `fileIo` 把 catalog 登记的资源原样写到工作区 `.skills/<id>/`（幂等覆盖；路径经
+  `SkillRuntime.extractRelPath` 白名单校验）。随后即可在 `run_command` 里用内置 `python3` 运行。
+- 工具名映射：Android 没有 `run_python` / `shell`，只有 `run_command`（真实 bash、工作目录即
+  工作区、内置 `python3`）。技能正文与鸿蒙保持字节一致、不逐文件改写；`WorkSkillService.load`
+  返回 `SKILL.md` 时在「【技能 id · SKILL.md】」头之后统一附加一段「Android 工具映射」短注
+  （仅 `SKILL.md` 加一次，reference/脚本正文不重复）：技能里的 `run_python`/`shell` 一律改写为
+  `run_command`，如 `run_command("python3 .skills/<id>/scripts/xxx.py ...")`；先
+  `extract_skill_assets(<id>)` 释放再运行；不要调用不存在的工具。`extract` 的返回提示同样按
+  Android 口径写。`workfile-core` 在 `load_skill` 外层还可保留联网口径修正，不必重复工具映射。
+- `resources/python/**` 的 `.py` **不**写进 memfs：它们是给内置 Termux Python 用的，
+  由 `scripts/add-python-preset.py` 注入 bootstrap 的 site-packages（见 4.6）。
 
 ## 5. `run_js`
 
@@ -390,8 +437,9 @@ python scripts/fetch-termux-bootstrap.py
 python scripts/prepare-termux-bootstrap.py
 # 3. 追加工具链与原生 Python 包（清单见 scripts/termux-toolchain-packages.txt、scripts/termux-tur-packages.txt）
 python scripts/add-termux-packages.py
-# 4. 解压纯 Python 包（清单见 scripts/python-preset-packages.txt）
+# 4. 解压纯 Python 包，并把 scripts/python-preset 与 resources/python（guncat_office）装进 site-packages
 python scripts/add-python-preset.py
+python scripts/add-python-preset.py --verify
 ```
 
 `npm run dist:android` 在资源缺失时会直接报错并给出上面四步，不会静默出无终端的包。
@@ -443,6 +491,10 @@ python scripts/add-python-preset.py
    `python3 -c "import numpy,scipy,pandas,matplotlib,openpyxl,docx,pptx,requests,bs4,sympy; print(pandas.__version__, matplotlib.__version__)"`；
    `python3 -c "import matplotlib.pyplot as plt; plt.title('中文'); plt.savefig('t.png')"`
    确认中文不是方块；`python3 -c "from Crypto.Cipher import AES; print(AES.block_size)"`；
+   `python3 -c "import guncat_office; from guncat_office import Doc, Workbook, Deck; print(guncat_office.__version__)"`
+   确认随包 Office Studio 引擎可用；技能链路：工作模式 `list_skills` → `load_skill("docx")`（正文
+   应带「Android 工具映射」）→ `extract_skill_assets("gongwen")` →
+   `run_command` 执行 `python3 .skills/gongwen/scripts/audit_gongwen.py --help`；
 4. Linux 工具链：`bash --version`、`python3 --version`、`python3 -c "print(1+1)"`、
    `git --version`、`git init && git status`、`grep -rn .`、`tar -czf x.tgz a.txt`；
 5. 工作区回写：`mkdir -p d && echo x > d/f.txt`、`rm a.txt`、`git add/commit`，

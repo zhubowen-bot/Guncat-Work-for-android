@@ -6032,3 +6032,40 @@ select {
     animation: none;
   }
 }
+
+/* ===== AI 生成标识（显式）：小号浅灰胶囊；默认关闭时不渲染任何节点 ===== */
+.aigc-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--bg-sunken);
+  color: var(--text-faint);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 正文末尾的角标行：右对齐，不抢正文 */
+.aigc-row {
+  display: flex;
+  justify-content: flex-end;
+  padding: 2px 0 4px;
+}
+
+.aigc-row--history {
+  padding: 2px 0 0;
+}
+
+/* 产物卡片标题：产物 + 角标同一行 */
+.artifacts__title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}

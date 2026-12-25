@@ -30,7 +30,12 @@ import type {
   WorkRunRequest,
   WorkspaceBinaryDto,
   WorkspaceEntryDto,
-  WorkspaceInfoDto
+  WorkspaceInfoDto,
+  WorkspaceManagerExportDto,
+  WorkspaceManagerResultDto,
+  WorkspaceManagerSpaceDto,
+  WorkspaceManagerTextDto,
+  WorkspaceManagerUploadDto
 } from '@ipc/contract'
 import type { GuncatApi } from '@renderer/env'
 import { appContext } from '@core/platform/kit/AbilityKit'
@@ -48,6 +53,8 @@ import { pickFilesFromDevice } from '../native/picker'
 import { whenBackgroundTaskReady } from '../native/background'
 import { nativeAsrStart, nativeAsrStatus, nativeAsrStop } from '../native/asr'
 import { openBytes, saveBytesToUserLocation, shareBytesTo, toast, bytesToBase64, ttsSpeak, ttsStop, ttsSupported } from '../native/bridge'
+import { WorkspaceManagerService } from '@core/service/WorkspaceManagerService'
+import type { WorkspaceSpaceMeta } from '@core/service/WorkspaceManagerService'
 
 type Emit = (event: GuncatEvent) => void
 
@@ -134,23 +141,34 @@ async function buildTransferPayload(
     const base: string = (request.suggestedName ?? '').trim() || 'Guncat 回答.docx'
     return { name: /\.docx$/i.test(base) ? base : `${base}.docx`, mime: DOCX_MIME, bytes }
   }
-  const relPath: string = (request.path ?? '').replace(/\\/g, '/')
+  const relPath: string = (request.path ?? '').replace(/\\/g, '/').replace(/^\/+/, '')
   if (relPath !== '') {
-    const full: string = resolveWorkspaceFile(session, conversationId, relPath)
+    const full = resolveWorkspaceFile(session, conversationId, relPath)
     if (!fs.existsSync(full)) {
-      throw new Error('文件不存在')
+      throw new Error('文件不存在或已被删除')
     }
+    // 目录：打包该目录（子目录名保留在压缩包路径中）；WFS.zipWorkspacePath 就绪时直接委托
     if (fs.statSync(full).isDirectory()) {
-      throw new Error('该路径是目录，请打包导出')
+      const bytes = WorkspaceManagerService.zipWorkspacePath(appContext(), conversationId, relPath)
+      const fallback = (path.basename(full) || '文件夹') + '.zip'
+      const base = (request.suggestedName ?? '').trim() || fallback
+      return {
+        name: /\.zip$/i.test(base) ? base : `${base}.zip`,
+        mime: 'application/zip',
+        bytes
+      }
     }
+    // 单文件：AIGC 开启且是文本/md/html/svg 时使用带显式标识的临时副本字节（原文件不变）
+    const shareAbs = WorkspaceManagerService.makeAigcShareCopy(appContext(), conversationId, relPath)
+    const readAbs = shareAbs !== '' ? shareAbs : full
     return {
       name: path.basename(full),
       mime: mimeTypeForFile(full),
-      bytes: new Uint8Array(fs.readFileSync(full))
+      bytes: new Uint8Array(fs.readFileSync(readAbs))
     }
   }
-  const { WorkFileService } = await import('@core/service/WorkFileService')
-  const bytes: Uint8Array = WorkFileService.zipWorkspace(appContext(), conversationId)
+  // 整个工作区：zipWorkspacePath('') → WFS.zipWorkspace（AIGC 开启时带标识副本与说明文件）
+  const bytes = WorkspaceManagerService.zipWorkspacePath(appContext(), conversationId, '')
   const base: string = (request.suggestedName ?? '').trim() || `guncat-workspace-${conversationId}.zip`
   return { name: /\.zip$/i.test(base) ? base : `${base}.zip`, mime: 'application/zip', bytes }
 }
@@ -203,6 +221,36 @@ export function createMobileHost(): MobileHost {
 
   const session = new SessionManager(emit)
   session.startScheduleTicker()
+
+  /**
+   * 统一导出/分享：save 走系统文件管理器（用户选位置、可取消）；share 交给系统分享面板。
+   * transfer 与 workspaceManager.exportZip / share 共用同一条通道（AIGC 文本副本在这里生效）。
+   */
+  async function transferOnMobile(request: TransferRequestDto): Promise<TransferResultDto> {
+    try {
+      const payload = await buildTransferPayload(session, request)
+      if (request.action === 'share') {
+        const outcome = shareBytesTo(payload.name, payload.mime, payload.bytes)
+        if (!outcome.ok) {
+          return { status: 'error', message: outcome.error ?? '分享失败' }
+        }
+        return {
+          status: 'shared',
+          message: `已打开系统分享面板：${payload.name}（可在这里选微信）`
+        }
+      }
+      const saved = await saveBytesToUserLocation(payload.name, payload.mime, payload.bytes)
+      if (saved.ok) {
+        return { status: 'saved', path: saved.path }
+      }
+      if (saved.canceled === true) {
+        return { status: 'canceled' }
+      }
+      return { status: 'error', message: saved.error ?? '保存失败' }
+    } catch (e) {
+      return { status: 'error', message: String(e instanceof Error ? e.message : e) }
+    }
+  }
 
   async function pickAndImport(
     conversationId: string,
@@ -452,6 +500,157 @@ export function createMobileHost(): MobileHost {
       ): Promise<WorkspaceInfoDto> => session.setCommandPermission(conversationId, permission)
     },
 
+    /**
+     * 文件管理（8.0，对齐鸿蒙 WorkspaceManagerPage）：历史对话工作区浏览 / 预览 / 改名 / 删除 /
+     * 新建文件夹 / 上传 / 打包导出 / 分享。与 workspace.* 并存；写操作作用于会话真实工作区目录，
+     * 成功后 emit workspace:changed，让聊天页自动刷新当前工作区列表。
+     */
+    workspaceManager: {
+      list: async (): Promise<WorkspaceManagerSpaceDto[]> => {
+        await session.bootstrap()
+        const ctx = appContext()
+        const metas: WorkspaceSpaceMeta[] = []
+        for (const summary of session.listConversations()) {
+          // 空工作区不进主列表（只看根这一层）；先探目录，命中后才取整份会话拿 createdAt
+          if (!WorkspaceManagerService.hasEntries(ctx, summary.id)) {
+            continue
+          }
+          const full = session.getConversation(summary.id)
+          metas.push({
+            conversationId: summary.id,
+            title: full?.title ?? summary.title,
+            agentId: full?.agentId ?? summary.agentId,
+            mode: full?.mode ?? summary.mode,
+            createdAt: full?.createdAt ?? summary.updatedAt,
+            updatedAt: summary.updatedAt
+          })
+        }
+        return WorkspaceManagerService.listSpaces(ctx, metas)
+      },
+      listDir: async (conversationId: string, relPath: string): Promise<WorkspaceEntryDto[]> =>
+        WorkspaceManagerService.listDir(appContext(), conversationId, relPath ?? ''),
+      read: async (conversationId: string, relPath: string): Promise<WorkspaceManagerTextDto> =>
+        WorkspaceManagerService.readText(appContext(), conversationId, relPath),
+      readBinary: async (
+        conversationId: string,
+        relPath: string
+      ): Promise<WorkspaceBinaryDto> =>
+        WorkspaceManagerService.readBinary(appContext(), conversationId, relPath),
+      openFile: async (conversationId: string, relPath: string): Promise<void> => {
+        const full = resolveWorkspaceFile(session, conversationId, relPath)
+        if (!fs.existsSync(full)) {
+          throw new Error('文件不存在或已被删除')
+        }
+        if (fs.statSync(full).isDirectory()) {
+          throw new Error('该路径是文件夹')
+        }
+        const bytes = new Uint8Array(fs.readFileSync(full))
+        openBytes(path.basename(full), mimeTypeForFile(full), bytes)
+      },
+      reveal: async (): Promise<void> => {
+        toast('Android 版请在「我的文件/下载」中查看导出的文件')
+      },
+      rename: async (
+        conversationId: string,
+        relPath: string,
+        newName: string
+      ): Promise<WorkspaceManagerResultDto> => {
+        const error: string = WorkspaceManagerService.renameEntry(
+          appContext(),
+          conversationId,
+          relPath,
+          newName
+        )
+        if (error !== '') {
+          return { ok: false, error }
+        }
+        emit({ type: 'workspace:changed', conversationId })
+        return { ok: true }
+      },
+      remove: async (
+        conversationId: string,
+        relPath: string
+      ): Promise<WorkspaceManagerResultDto> => {
+        const error: string = WorkspaceManagerService.removeEntry(
+          appContext(),
+          conversationId,
+          relPath
+        )
+        if (error !== '') {
+          return { ok: false, error }
+        }
+        emit({ type: 'workspace:changed', conversationId })
+        return { ok: true }
+      },
+      createFolder: async (
+        conversationId: string,
+        parentRel: string,
+        name: string
+      ): Promise<WorkspaceManagerResultDto> => {
+        const error: string = WorkspaceManagerService.createFolderEntry(
+          appContext(),
+          conversationId,
+          parentRel ?? '',
+          name
+        )
+        if (error !== '') {
+          return { ok: false, error }
+        }
+        emit({ type: 'workspace:changed', conversationId })
+        return { ok: true }
+      },
+      upload: async (
+        conversationId: string,
+        targetDir: string
+      ): Promise<WorkspaceManagerUploadDto> => {
+        // 走现有设备文件选择器（HTML input → 应用临时目录），再落到工作区指定目录
+        const paths = await pickFilesFromDevice({ multiple: true, maxCount: 100 })
+        if (paths.length === 0) {
+          return { names: [], imported: 0, failed: [], canceled: true }
+        }
+        // 根目录上传走现有收件链路（与拖拽 / 工作区面板上传同一条落盘与事件链路）；
+        // 进入子目录后由 uploadPaths → savePickedFile 直接落到目标目录（intakePaths 只落根目录）。
+        const parent: string = targetDir ?? ''
+        const outcome =
+          parent === ''
+            ? await session.intakePaths(conversationId, paths)
+            : WorkspaceManagerService.uploadPaths(appContext(), conversationId, parent, paths)
+        if (outcome.imported > 0) {
+          emit({ type: 'workspace:changed', conversationId })
+        }
+        return { ...outcome, canceled: false }
+      },
+      exportZip: async (
+        conversationId: string,
+        relPath?: string
+      ): Promise<WorkspaceManagerExportDto> => {
+        const rel: string = WorkspaceManagerService.cleanRel(relPath ?? '')
+        const suggestedName: string =
+          rel === ''
+            ? `guncat-workspace-${conversationId}.zip`
+            : (WorkspaceManagerService.baseName(rel) || '文件夹') + '.zip'
+        const result: TransferResultDto = await transferOnMobile({
+          conversationId,
+          path: rel === '' ? undefined : rel,
+          suggestedName,
+          action: 'save'
+        })
+        const out: WorkspaceManagerExportDto = { saved: result.status === 'saved' }
+        if (result.path !== undefined) {
+          out.path = result.path
+        }
+        if (result.status === 'canceled') {
+          out.canceled = true
+        }
+        if (result.status === 'error') {
+          out.error = result.message ?? '导出失败'
+        }
+        return out
+      },
+      share: async (conversationId: string, relPath: string): Promise<TransferResultDto> =>
+        transferOnMobile({ conversationId, path: relPath, action: 'share' })
+    },
+
     app: {
       info: async (): Promise<AppInfoDto> => ({
         version: __APP_VERSION__,
@@ -553,31 +752,8 @@ export function createMobileHost(): MobileHost {
      * 统一导出 / 分享。save 走系统文件管理器（用户选位置、可取消）；
      * share 一律交给系统分享面板（里面可以直接选微信）。
      */
-    transfer: async (request: TransferRequestDto): Promise<TransferResultDto> => {
-      try {
-        const payload = await buildTransferPayload(session, request)
-        if (request.action === 'share') {
-          const outcome = shareBytesTo(payload.name, payload.mime, payload.bytes)
-          if (!outcome.ok) {
-            return { status: 'error', message: outcome.error ?? '分享失败' }
-          }
-          return {
-            status: 'shared',
-            message: `已打开系统分享面板：${payload.name}（可在这里选微信）`
-          }
-        }
-        const saved = await saveBytesToUserLocation(payload.name, payload.mime, payload.bytes)
-        if (saved.ok) {
-          return { status: 'saved', path: saved.path }
-        }
-        if (saved.canceled === true) {
-          return { status: 'canceled' }
-        }
-        return { status: 'error', message: saved.error ?? '保存失败' }
-      } catch (e) {
-        return { status: 'error', message: String(e instanceof Error ? e.message : e) }
-      }
-    },
+    transfer: async (request: TransferRequestDto): Promise<TransferResultDto> =>
+      transferOnMobile(request),
 
     files: {
       pathForFile: (): string => ''

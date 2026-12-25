@@ -17,6 +17,10 @@ soupsieve==3.0.4
 cssselect==1.6.0
 
 # --- 办公文档 ---
+# 随包 guncat_office（resources/python/guncat_office，Office Studio 引擎）的运行时依赖：
+#   Pillow / lxml / numpy（Termux 原生包，见 termux-toolchain-packages.txt）
+#   openpyxl / python-docx / python-pptx / XlsxWriter（下列纯 Python 包）
+# 新增 guncat_office 的 import 时，先确认它落在上述任一方；缺失的纯 Python 包补进本清单。
 openpyxl==3.1.5
 et-xmlfile==2.0.0
 python-docx==1.2.0

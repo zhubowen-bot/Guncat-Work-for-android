@@ -1,5 +1,7 @@
 // 朗读控制条：对应鸿蒙版可拖动的朗读控制条（这里固定在底部，桌面端不需要拖动）。
 import { useSpeech } from '../speech/speechStore'
+import { useAigcMarkEnabled } from '../aigcState'
+import { AigcBadge } from './AigcBadge'
 import { IconClose, IconPause, IconPlay, IconSpeaker } from '../icons'
 
 export function SpeechBar() {
@@ -15,6 +17,8 @@ export function SpeechBar() {
   const resume = useSpeech((s) => s.resume)
   const stop = useSpeech((s) => s.stop)
   const native = useSpeech((s) => s.native)
+  // 朗读的是 AI 生成文本：仅当「AI生成标识」打开时在控制条上显示显式提示。
+  const aigcEnabled = useAigcMarkEnabled()
 
   if (!speaking) {
     return null
@@ -69,6 +73,8 @@ export function SpeechBar() {
           </select>
         </label>
       ) : null}
+
+      {aigcEnabled ? <AigcBadge /> : null}
 
       <button className="icon-btn" title="关闭朗读" onClick={stop}>
         <IconClose size={15} />

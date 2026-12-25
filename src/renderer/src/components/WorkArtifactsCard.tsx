@@ -12,6 +12,8 @@
 import { useState } from 'react'
 import type { ArtifactFileDto, WorkArtifactsDto } from '@ipc/contract'
 import { IconChevronDown, IconFile } from '../icons'
+import { useAigcMarkEnabled } from '../aigcState'
+import { AigcBadge } from './AigcBadge'
 
 interface Props {
   artifacts: WorkArtifactsDto
@@ -21,6 +23,8 @@ interface Props {
 
 export function WorkArtifactsCard({ artifacts, onPreview }: Props) {
   const [expanded, setExpanded] = useState(true)
+  // 设置页「AI生成标识」开关：关闭时产物卡片标题旁不显示 AI 角标。
+  const aigcEnabled = useAigcMarkEnabled()
 
   if (artifacts.files.length === 0) {
     return null
@@ -33,7 +37,10 @@ export function WorkArtifactsCard({ artifacts, onPreview }: Props) {
           <IconFile size={16} />
         </span>
         <span className="artifacts__title">
-          <strong>产物</strong>
+          <span className="artifacts__title-row">
+            <strong>产物</strong>
+            {aigcEnabled ? <AigcBadge /> : null}
+          </span>
           <small>
             {`${artifacts.files.length} 个文件 · `}
             <span className="diff-stat__add">+{artifacts.totalAdds}</span>{' '}

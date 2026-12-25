@@ -7,15 +7,15 @@
 
 | # | 档位 | 移植来源 | 档位主体 | 默认思考 | 工具面 | 字符数 | 全文 |
 | ---: | --- | --- | --- | --- | ---: | ---: | --- |
-| 1 | 轻简 | —（原交互模式提示词） | — | `low` | 27 | 21,844 | [查看](01-lite.md) |
-| 2 | 效率 | `Guncat 3.0-Flash_prompt_ZH_CN` | `interactive-tier-efficiency.md` | `low` | 28 | 47,166 | [查看](02-efficiency.md) |
-| 3 | 专家 | `Guncat 3.0-Pro_prompt_ZH_CN` | `interactive-tier-expert.md` | `high` | 29 | 84,782 | [查看](03-expert.md) |
-| 4 | 经典 | `Guncat 2.5-lite _prompt` | `interactive-tier-classic.md` | `high` | 28 | 30,303 | [查看](04-classic.md) |
-| 5 | 论文转换 | `Guncat Cnvt-Paper_prompt` | `interactive-tier-paper.md` | `low` | 27 | 30,717 | [查看](05-paper.md) |
-| 6 | 法律检索 | `Guncat Srch-Law V1.0-prompt` | `interactive-tier-legal.md` | `high` | 29 | 34,951 | [查看](06-legal.md) |
-| 7 | 深度研究 | `Guncat Srch-Research-prompt` | `interactive-tier-research.md` | `high` | 29 | 34,779 | [查看](07-research.md) |
-| 8 | 信息筛滤 | `Guncat Srch-Sift-prompt` | `interactive-tier-sift.md` | `high` | 28 | 36,675 | [查看](08-sift.md) |
-| 9 | LLM评估 | `Guncat Eval-LLM_prompt` | `interactive-tier-eval.md` | `high` | 29 | 61,173 | [查看](09-eval.md) |
+| 1 | 轻简 | —（原交互模式提示词） | — | `low` | 27 | 23,454 | [查看](01-lite.md) |
+| 2 | 效率 | `Guncat 3.0-Flash_prompt_ZH_CN` | `interactive-tier-efficiency.md` | `low` | 28 | 50,101 | [查看](02-efficiency.md) |
+| 3 | 专家 | `Guncat 3.0-Pro_prompt_ZH_CN` | `interactive-tier-expert.md` | `high` | 29 | 87,768 | [查看](03-expert.md) |
+| 4 | 经典 | `Guncat 2.5-lite _prompt` | `interactive-tier-classic.md` | `high` | 28 | 33,225 | [查看](04-classic.md) |
+| 5 | 论文转换 | `Guncat Cnvt-Paper_prompt` | `interactive-tier-paper.md` | `low` | 27 | 33,661 | [查看](05-paper.md) |
+| 6 | 法律检索 | `Guncat Srch-Law V1.0-prompt` | `interactive-tier-legal.md` | `high` | 29 | 37,923 | [查看](06-legal.md) |
+| 7 | 深度研究 | `Guncat Srch-Research-prompt` | `interactive-tier-research.md` | `high` | 29 | 37,735 | [查看](07-research.md) |
+| 8 | 信息筛滤 | `Guncat Srch-Sift-prompt` | `interactive-tier-sift.md` | `high` | 28 | 39,568 | [查看](08-sift.md) |
+| 9 | LLM评估 | `Guncat Eval-LLM_prompt` | `interactive-tier-eval.md` | `high` | 29 | 64,129 | [查看](09-eval.md) |
 
 ## 分层结构（九个档位共用同一套骨架）
 
