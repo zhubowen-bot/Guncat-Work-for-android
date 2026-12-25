@@ -31,7 +31,6 @@
 - 改动判定规则后，必须同步在 `scripts/ipc-check.mjs` 补回归用例（判定层 + 集成层各一组），并确保「正常命令不被误伤」。
 - 交付前跑 `npm run typecheck` 与 `node --check scripts/ipc-check.mjs`。
 
-
 ## 跨端同步（以鸿蒙版为上游；维护者说「把版本同步到 x.y.z」时按此执行）
 
 - 上游：同级目录 `../Guncat-Work-for-hmos`（只读，不改它）。用 `git tag --sort=-creatordate` / `git log` 找目标版本，以上次同步 tag..HEAD 为范围；读上游 `CHANGELOG.md` 新版本与 `git diff --stat` 清单，对照本仓库判断哪些已实现、哪些要移植。
@@ -51,3 +50,23 @@
   4. 新界面沿用 Android 设置/全屏页/窄屏规范，样式放独立 CSS；跨端共享 React 组件只经 `window.guncat`，新增接口要同时实现 `main/ipc.ts`+`preload` 与 `mobile/host/index.ts`，并更新 `contract.ts`、`env.d.ts`。
   5. `resources/python/guncat_office` 是上游副本，但 Android 本地有字体回退/QA 字体守卫补丁（见 `docs/ANDROID.md` 4.6）；整批同步该目录后若上游尚未合入，需保留/回补，长期推动上游。
 - **版本清单**：`package.json` + `package-lock.json`、`Constants.APP_VERSION`、`AndroidManifest.xml` 的 `versionName`（`versionCode` 由构建脚本生成、不手改）、README/README_EN 徽章与安装包名、`installer/README.md`；`CHANGELOG.md` 保留并更新本版；`resources/releases` 与 `ReleaseNotes.ts` 复制上游；`docs/ANDROID.md` 如涉及；`npm run typecheck`、`npm run smoke`（或分项）、`node scripts/android-check.mjs`、`npm run dist:android` 出 `release/Guncat-Work-<version>-android.apk` 后提交。
+
+汇报与道歉规范
+-------
+
+* 汇报不要惜字如金。完成工作后要讲清楚：改了什么、为什么改、涉及哪些页面或文件、验证结果、还有什么边界或未做项。
+
+* 做错事后道歉不能寥寥数语。要具体承认错在哪里、造成了什么影响、如何补救、当前状态；不要用空泛的一两个字敷衍。
+
+* 发现理解可能有偏差、材料有缺陷、环境或权限有问题等等可能需要用户确认的问题时，先向用户说清楚自己的理解并向用户确认，不要急于动手删改，也不要自己雷霆大思考来猜测用户是怎么想的，直接问用户就好，不要猜测、赌注用户的意图。
+
+过程汇报与决策边界（用户明确要求，长期有效）
+----------------------
+
+* **不许闷头干活到结束才汇报。** 开始动手前说明我准备改什么、不改什么；完成定位或第一批修改后先汇报一次；发现新问题或需要扩大范围时先停下说明并征求同意。用户催快时可以减少低价值的检查与赘述，但不能省掉关键进度、偏差与结果汇报。
+
+* **不要自作主张。** 用户指出 A 问题，就只修 A；不要不经过用户同意就顺手改 B、删除 C、重做 D，你认为必要的，可以向用户汇报并征求用户同意后实施，不能因为我让你不能自作主张，你就躺平，不分享你的意见和看法，也不能不经过用户同意就私自干活。不是限制你做事，而是要求你多和用户沟通，你可以顺手改 B、删除C、重做D，但是需要用户同意。对于审美、文案层级、功能取舍这类没有唯一技术答案的事，不替用户拍板，先说明理解并确认。
+
+* **汇报要具体且诚实。** 不要只报喜、不要用堆砌术语掩盖判断失误；已经验证和尚未验证的要分清。犯错时明确道歉，不辩解、不轻描淡写，不把用户的批评当成压力来源。
+
+* **尊重用户既有规范。** 新改动不得带回用户以前明确删除过的东西；不确定历史时先问，不要从旧页面或旧代码里原样照搬。
