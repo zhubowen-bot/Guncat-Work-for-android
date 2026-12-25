@@ -137,7 +137,7 @@ npm run dev:android   # http://127.0.0.1:5174
   `grep` `sed` `awk` `find` `xargs` `tar` `curl`、`apt`，以及一条真实工具链：
   **Node 26 + npm 11、ffmpeg、jq、sqlite3、ssh/scp、rsync、make、rg、fd、dig/nslookup、
   htop、wget、zip、Git**，以及 **Python 3.14 + pip**。
-  首次启动把 bootstrap（约 254MB 压缩、解压约 700MB）解压到应用私有目录的 `abcd`，之后直接执行。
+  首次启动把 bootstrap（约 254MB 压缩、解压约 700MB）解压到应用私有目录的 `abcd`，之后直接执行。 **bootstrap 内容有变动时（如新增随包 Python 包），构建前必须提升 `TermuxBootstrap.VERSION`**，否则已安装旧版的设备不会重新解压、只看到旧内容。
   真正的管道、重定向、通配符、命令替换、循环/函数、`&&`/`||`、退出码、后台作业都在。
 - **Python 三方库已预置，和鸿蒙版对齐**：`numpy`、`scipy`、`pandas`、`matplotlib`、
   `Pillow`、`lxml`、`openpyxl`、`python-docx`、`python-pptx`、`requests`、

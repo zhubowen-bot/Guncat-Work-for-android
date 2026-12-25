@@ -164,6 +164,8 @@ APK 的 `assets/termux/bootstrap-aarch64.zip` 是约 254MB 的压缩包（解压
 3. 创建 `abcde`（HOME）、`cache/apt`、`prefix/tmp`，写 apt 的 `Dir::Cache`；
 4. 写版本标记；版本变化时整目录重建。
 
+> **内容变更必须提升版本标记**：当前 `TermuxBootstrap.VERSION = 2026.12.25-r1+tools3+guncat_office4`。任何增删/更新 bootstrap zip 内容（包括 `scripts/add-python-preset.py` 追加 Python 包、`resources/python/guncat_office`、工具链或库）后都必须同步提升它；否则已安装旧版/预览版的设备会因 `.guncat-bootstrap` 标记与 VERSION 相同而跳过解压，APK 里的新文件不会出现在设备 `abcd` 中（8.0.0 实机曾因此报 `ModuleNotFoundError: No module named 'guncat_office'`）。提升后升级安装会重建一次 `abcd`，`abcde` 用户目录保留，手动 `pip install` 的包会丢。
+
 解压完成前 `run_command` 会返回明确的「内置终端还没有就绪（已解压 N 个文件）」，
 设置页轮询显示进度。只提供 **arm64**；非 arm64 设备自动建议切系统 Shell。
 
@@ -239,6 +241,8 @@ XlsxWriter 来自 `scripts/python-preset-packages.txt`，均已内置；新增 i
 脚本，否则 `--verify` 会报「内容不一致」。AIGC 隐式标识的生产者/传播者代码在 `guncat_office/core.py`
 中为 Android 包名 `com.guncat.work`（与 `src/core/common/AigcMark.ts` 一致），显隐开关仍由
 `GUNCAT_AIGC_MARK` 环境变量与 `aigc_mark.conf` 控制。
+
+> 旧设备升级：`guncat_office` 是靠提升 `TermuxBootstrap.VERSION` 触发 bootstrap 重建后才出现的；`--verify` 通过只证明资产 zip 正确，不代表已安装旧版的设备会重新解压。只重打 APK 而不提升 VERSION 时，真机 `import guncat_office` 仍会报缺模块。
 
 与鸿蒙版唯一没对齐的是 `regex`：它是纯 C 扩展，Termux 主仓库和 TUR 都没有 arm64 包，
 设备上也没有编译器可以现场构建。

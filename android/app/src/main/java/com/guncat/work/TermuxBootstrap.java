@@ -39,7 +39,10 @@ import java.util.zip.ZipInputStream;
  */
 final class TermuxBootstrap {
     private static final String TAG = "GuncatBootstrap";
-    static final String VERSION = "2026.10.18-r1+tools3";
+    // bootstrap 内容版本：任何增删/更新内置用户态内容（含 add-python-preset 追加的 Python 包、
+    // resources/python/guncat_office）后都必须提升这里；已安装旧版的设备凭 .guncat-bootstrap
+    // 标记判断是否重建 abcd，版本不变就不会重新解压，APK 里的新文件不会生效。
+    static final String VERSION = "2026.12.25-r1+tools3+guncat_office4";
     private static final String ASSET = "termux/bootstrap-aarch64.zip";
     private static final String MARKER = ".guncat-bootstrap";
 

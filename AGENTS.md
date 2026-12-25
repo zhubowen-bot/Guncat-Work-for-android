@@ -22,6 +22,7 @@
 - `src/core/` 是与桌面/鸿蒙共享的业务内核，**禁止**在这里写 WebView/Android 专属代码；平台差异放在 `src/mobile/`（浏览器适配层、宿主、原生桥）。
 - `run_command` 在 Android 上是**真实进程**：随包内置 Termux 用户态（`android/.../TermuxBootstrap.java` 首次解压，`ShellManager.java` 跑 `abcd/bin/bash`），JS 侧在 `src/mobile/platform/shellExec.ts` 与 `mirror.ts`；系统 `/system/bin/sh` 是兜底。
   `targetSdk` 必须是 28（Android 10+ 禁止 targetSdk ≥ 29 执行应用私有目录文件），内置 bootstrap 的路径按等长规则改写（见 `scripts/prepare-termux-bootstrap.py`）。`src/mobile/platform/shell.ts` 只是浏览器预览的回退实现，**不要**把它当成真机能力描述。改执行层、bootstrap 或镜像边界时同步更新 README、`docs/ANDROID.md`、`docs/THIRD-PARTY.md` 与 `android-check.mjs` 的断言。
+  **改内置 bootstrap 内容必须同步提升 `android/app/src/main/java/com/guncat/work/TermuxBootstrap.java` 的 `VERSION`**：设备只在 `.guncat-bootstrap` 标记与 `VERSION` 不一致时才删除并重新解压 `abcd`；只重打 APK / 重新生成 bootstrap zip 不会让已安装旧版的设备拿到新内容。新增 Python 包（如 `guncat_office`）、更新工具链或库之后都要提升；`scripts/add-python-preset.py --verify` 只校验 APK 资产里的 zip，不能替代版本提升。提升后升级安装会整目录重建一次（`abcde` 用户目录保留，手动 `pip install` 的包会丢）。
 - 桌面构建与 Android 构建共用渲染层组件；新增界面必须同时检查 `mobile.css` 的窄屏表现。
 
 ## 危险命令审批（CommandGuard）
@@ -68,7 +69,7 @@
 ### 4. 落地步骤与坑
 1. 先复制**纯逻辑新模块**（common/model 无平台依赖的）并转 LF；把新增常量补进 `Constants.ts`。旧文件用脚本改（本机 `ops_edit_file` 会因 NTFS 元数据报 METADATA_UNSUPPORTED，先写 python 脚本到 `.tmp/` 再执行）。
 2. **不整文件覆盖已适配的核心服务**：`WorkFileService`、`SessionManager`、`PromptBuilder`、`AgentLoopService`、`ChatService`、`GuncatUi*` 渲染层等，保留 Android 已有补丁（`run_command` 审批、工作区镜像、Android POSIX 路径、Electron/WebView 分叉、旧会话兼容等）。
-3. **资源整批同步**：技能库可直接「删除旧 `resources/skills` → 复制上游 `rawfile/skills`」；检查技能脚本依赖的纯 Python 包已列入 `scripts/python-preset-packages.txt` 或 `resources/python`，然后 `python scripts/add-python-preset.py --verify`（需要时重跑脚本更新 `android/.../bootstrap-aarch64.zip`；该 zip 约 200MB+，不入库）。移动端 `src/mobile/resources.ts` 要把技能文本与二进制资源（png/docx 等）都装进 memfs `/guncat/resources`；桌面端 `ResourceManager` 直接读 `resources/`。
+3. **资源整批同步**：技能库可直接「删除旧 `resources/skills` → 复制上游 `rawfile/skills`」；检查技能脚本依赖的纯 Python 包已列入 `scripts/python-preset-packages.txt` 或 `resources/python`，然后 `python scripts/add-python-preset.py --verify`（需要时重跑脚本更新 `android/.../bootstrap-aarch64.zip`；该 zip 约 200MB+，不入库）。**只要 bootstrap zip 内容变了（新增/更新 Python 包、`resources/python`、工具链或库），就必须同时提升 `TermuxBootstrap.VERSION`**，否则已安装旧版的设备会跳过解压、只看到旧内容（8.0.0 实机曾因只加了 `guncat_office` 没升 `VERSION` 而报 `ModuleNotFoundError: No module named guncat_office`）。移动端 `src/mobile/resources.ts` 要把技能文本与二进制资源（png/docx 等）都装进 memfs `/guncat/resources`；桌面端 `ResourceManager` 直接读 `resources/`。
 4. **Android 没有 `run_python`/`shell` 工具**：只有 `run_command`（真实 bash/内置 python3）。上游技能正文与提示词里的 `run_python`/`shell` 不要新增伪工具；在 `load_skill` 时统一加映射说明（`run_command(python3 .skills/<id>/scripts/xxx.py ...)`）或改写为 Android 工具名。`run_js`/`transform_file` 保留为旧版兼容。
 5. **界面**：新增页面沿用 Android 设置/全屏页/窄屏规范；样式放各自 CSS/模块，避免多人同时改 `styles.css`。跨端共享 React 组件只通过 `window.guncat` 契约访问宿主；新增 IPC/桥接要同时实现 `src/main/ipc.ts`+`src/preload/index.ts` 与 `src/mobile/host/index.ts`，并更新 `src/ipc/contract.ts`、`src/renderer/src/env.d.ts`。
 6. **AI 生成标识**：开关默认关闭；显式（界面角标/复制/导出）与隐式（OOXML `docProps/custom.xml`、SVG `metadata#aigc-mark`、PNG tEXt）都只在打开时写入；Python 侧读 `GUNCAT_AIGC_MARK`（两套 `shellExec.buildCleanEnv` 从 `AigcMark.isEnabled()` 注入；桌面另设 `PYTHONPATH=<resources>/python` 以 import `guncat_office`）；主进程 `SessionManager` 同步 `AigcMark.setEnabled`，渲染层 `aigcState` 独立同步；包名统一 `com.guncat.work`。

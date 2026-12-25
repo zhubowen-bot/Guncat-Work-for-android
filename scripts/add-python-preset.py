@@ -23,6 +23,12 @@ scripts/add-termux-packages.py 负责，不在这里重复。
 
 依赖下载会先查 .tmp/python-wheels 缓存：清单里的 36 个包都已缓存时全程不访问 PyPI；
 缓存缺失的包才会联网下载（UI 机器上需要能访问 pypi.org）。
+
+注意：bootstrap 内容发生变化后，必须同时提升
+android/app/src/main/java/com/guncat/work/TermuxBootstrap.java 的 VERSION。
+已安装旧版的设备只有在 .guncat-bootstrap 标记与 VERSION 不一致时才会重建 abcd；
+只重跑本脚本 / 只重打 APK 不会让设备拿到新包（实机曾因此报
+ModuleNotFoundError: No module named guncat_office）。
 """
 from __future__ import annotations
 
